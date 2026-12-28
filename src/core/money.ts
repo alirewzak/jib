@@ -1,0 +1,84 @@
+import { en, fa } from './digits.ts';
+
+/** Every amount in the app is a whole number of rial. Toman exists only on screen. */
+export type Rial = number;
+
+const MINUS = '−';
+const MAX_TOMAN = 9_999_999_999_999;
+
+const sign = (r: Rial): string => (r < 0 ? MINUS : '');
+const decimals = (n: number, places: number): string => fa(String(+n.toFixed(places))).replace('.', '٫');
+
+/** Exact amount in toman: ۶٬۷۰۰٬۰۰۰ */
+export function toman(rial: Rial): string {
+  const abs = Math.abs(rial);
+  const whole = String(Math.floor(abs / 10)).replace(/\B(?=(\d{3})+$)/g, '٬');
+  const rest = abs % 10;
+  return sign(rial) + fa(whole) + (rest ? `٫${fa(rest)}` : '');
+}
+
+/** Rounded amount in toman for labels: ۲۵۰ هزار، ۲٫۴ میلیون */
+export function short(rial: Rial): string {
+  const t = Math.abs(rial) / 10;
+  if (t < 1_000) return sign(rial) + fa(Math.round(t));
+  if (t < 999_500) return `${sign(rial)}${fa(Math.round(t / 1_000))} هزار`;
+  const [unit, name] = t < 999_500_000 ? [1_000_000, 'میلیون'] : [1_000_000_000, 'میلیارد'];
+  const n = t / unit;
+  return `${sign(rial)}${decimals(n, n < 10 ? 2 : n < 100 ? 1 : 0)} ${name}`;
+}
+
+const ONES = ['', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه', 'ده', 'یازده', 'دوازده', 'سیزده', 'چهارده', 'پانزده', 'شانزده', 'هفده', 'هجده', 'نوزده'];
+const TENS = ['', '', 'بیست', 'سی', 'چهل', 'پنجاه', 'شصت', 'هفتاد', 'هشتاد', 'نود'];
+const HUNDREDS = ['', 'صد', 'دویست', 'سیصد', 'چهارصد', 'پانصد', 'ششصد', 'هفتصد', 'هشتصد', 'نهصد'];
+const GROUPS = ['', 'هزار', 'میلیون', 'میلیارد', 'هزار میلیارد'];
+
+function threeDigits(n: number): string {
+  const rest = n % 100;
+  const tail = rest < 20 ? [ONES[rest]] : [TENS[Math.floor(rest / 10)], ONES[rest % 10]];
+  return [HUNDREDS[Math.floor(n / 100)], ...tail].filter(Boolean).join(' و ');
+}
+
+/** The amount in words, so an extra or missing zero is easy to notice. */
+export function words(rial: Rial): string {
+  let n = Math.floor(Math.abs(rial) / 10);
+  if (!n) return 'صفر تومان';
+  const parts: string[] = [];
+  for (let group = 0; n > 0; group++, n = Math.floor(n / 1_000)) {
+    const three = n % 1_000;
+    if (!three) continue;
+    const text = group === 1 && three === 1 ? '' : threeDigits(three);
+    parts.unshift([text, GROUPS[group]].filter(Boolean).join(' '));
+  }
+  return `${parts.join(' و ')} تومان`;
+}
+
+/** Text typed in toman to rial. Null when there is no usable number in it. A part of a toman, after the decimal mark, is left out. */
+export function parseToman(text: string): Rial | null {
+  const digits = digitsOf(text.split('٫')[0]!);
+  if (!digits) return null;
+  const t = Number(digits);
+  return t <= MAX_TOMAN ? t * 10 : null;
+}
+
+const GROUP = '٬';
+const digitsOf = (text: string): string => en(text).replace(/\D/g, '');
+
+/** An edit in a field that holds an amount in toman: the amount, its text in groups of three, and the place of the caret in that text. */
+export function retype(before: string, after: string, caret: number, how = ''): { rial: Rial | null; text: string; caret: number } {
+  const whole = after.split('٫')[0]!;
+  let left = digitsOf(whole.slice(0, caret));
+  let right = digitsOf(whole.slice(caret));
+  // Only a separator was rubbed out: the digit beside it goes instead.
+  if (how.startsWith('delete') && after !== before && after.replaceAll(GROUP, '') === before.replaceAll(GROUP, '')) {
+    if (how.endsWith('Forward')) right = right.slice(1);
+    else left = left.slice(0, -1);
+  }
+  const rial = parseToman(left + right);
+  if (rial === null && left + right) return { rial: parseToman(before), text: before, caret: before.length };
+  const text = rial === null ? '' : toman(rial);
+  // Counted from the end, because zeros at the start fall away.
+  let at = text.length;
+  for (let n = right.length; n > 0; n--) at -= text[at - 1] === GROUP ? 2 : 1;
+  if (text[at - 1] === GROUP) at--;
+  return { rial, text, caret: Math.max(0, at) };
+}

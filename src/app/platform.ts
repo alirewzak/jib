@@ -1,0 +1,66 @@
+import { useSyncExternalStore } from 'react';
+
+const agent = navigator.userAgent;
+export const isApple = /iPhone|iPad/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const isInstalled = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+const isTouch = matchMedia('(pointer: coarse)').matches;
+
+/** The name people know for unlocking without a passcode on this device. */
+export const faceName = isApple ? 'چهره' : 'ویندوز هلو';
+
+const wide = matchMedia('(min-width: 900px)');
+/** Whether there is room for two columns side by side. */
+export const useWide = (): boolean => useSyncExternalStore((l) => {
+  wide.addEventListener('change', l);
+  return () => wide.removeEventListener('change', l);
+}, () => wide.matches);
+
+interface InstallEvent extends Event { prompt(): Promise<unknown> }
+let installEvent: InstallEvent | null = null;
+const listeners = new Set<() => void>();
+const setInstall = (e: InstallEvent | null): void => {
+  installEvent = e;
+  for (const listener of listeners) listener();
+};
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  setInstall(e as InstallEvent);
+});
+addEventListener('appinstalled', () => setInstall(null));
+
+/** A function that installs the app, when the browser allows it now. */
+export function useInstall(): (() => void) | null {
+  const event = useSyncExternalStore((l) => {
+    listeners.add(l);
+    return () => void listeners.delete(l);
+  }, () => installEvent);
+  return event && (() => void event.prompt().then(() => setInstall(null)));
+}
+
+/** Hands a file to the user: the share sheet on a phone, a download on a laptop. False when they turned it down. */
+export async function giveFile(name: string, text: string): Promise<boolean> {
+  const file = new File([text], name, { type: 'application/json' });
+  if (isTouch && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return true;
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return false;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const link = Object.assign(document.createElement('a'), { href: url, download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return true;
+}
+
+/** Lets the user choose one file and returns its text. */
+export function takeFile(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file' });
+    input.onchange = () => void (input.files?.[0]?.text() ?? Promise.resolve(null)).then(resolve);
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+}

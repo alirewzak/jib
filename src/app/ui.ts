@@ -1,0 +1,105 @@
+import { useRef, useSyncExternalStore } from 'react';
+import type { Day, Month } from '../core/shamsi.ts';
+
+/** One shared value that components can follow. */
+export function cell<T>(initial: T) {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  };
+  return {
+    get: () => value,
+    set(next: T) {
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    use: () => useSyncExternalStore(subscribe, () => value),
+  };
+}
+
+export type SheetState =
+  | { kind: 'entry'; id?: string; day?: Day }
+  | { kind: 'name' }
+  | { kind: 'category'; id?: string; month: Month }
+  | { kind: 'account'; id?: string }
+  | { kind: 'limits'; month: Month };
+
+export const sheet = cell<SheetState | null>(null);
+
+// An open sheet has a place of its own in the history. So going back, a swipe from the edge on a phone,
+// closes the sheet and leaves the page where it was.
+let placed = false;
+/** A step back that was asked for below and has not arrived yet. */
+let stepping = 0;
+const takePlace = (): void => {
+  history.pushState(null, '');
+  placed = true;
+};
+export function openSheet(next: SheetState): void {
+  if (!placed) takePlace();
+  sheet.set(next);
+}
+export function closeSheet(): void {
+  sheet.set(null);
+  if (!placed) return;
+  placed = false;
+  clearTimeout(stepping);
+  stepping = window.setTimeout(() => { stepping = 0; }, 600);
+  history.back();
+}
+addEventListener('popstate', () => {
+  if (!stepping) {
+    placed = false;
+    sheet.set(null);
+    return;
+  }
+  clearTimeout(stepping);
+  stepping = 0;
+  // Another sheet was opened before the step arrived: it gets its place back.
+  if (sheet.get()) takePlace();
+});
+
+/** Runs one save at a time, and closes the sheet only after it worked. When it fails, what was typed is still there. */
+export function useSave(): (work: () => Promise<void>) => void {
+  const busy = useRef(false);
+  return (work) => {
+    if (busy.current) return;
+    busy.current = true;
+    work().then(closeSheet, () => void (busy.current = false));
+  };
+}
+
+export interface ToastState { id: number; text: string; warn: boolean; icon?: string; undo?: () => void }
+export const toast = cell<ToastState | null>(null);
+let said = 0;
+export const say = (text: string, more: Partial<ToastState> = {}): void => toast.set({ id: ++said, text, warn: false, ...more });
+
+/** The last money that went into the pocket or out of it, so that the first page can show it happen. */
+export interface Moved { key: string; way: 'in' | 'out'; amount: number; icon: string }
+export const moved = cell<Moved | null>(null);
+
+export type Page = 'home' | 'spending' | 'budget' | 'accounts' | 'settings';
+export interface Route { page: Page; query: URLSearchParams }
+
+const PAGES: readonly Page[] = ['home', 'spending', 'budget', 'accounts', 'settings'];
+const readRoute = (): Route => {
+  const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  return { page: PAGES.find((p) => p === path) ?? 'home', query: new URLSearchParams(query) };
+};
+
+const route = cell<Route>(readRoute());
+export const useRoute = route.use;
+export function go(page: Page, query = ''): void {
+  const to = `#/${page}${query && `?${query}`}`;
+  // A link in a sheet leads on from the page below it, not from the sheet.
+  if (placed) location.replace(to);
+  else location.hash = to;
+}
+
+addEventListener('hashchange', () => {
+  closeSheet();
+  route.set(readRoute());
+  scrollTo(0, 0);
+});

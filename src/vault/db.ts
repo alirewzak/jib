@@ -1,0 +1,78 @@
+import type { Bytes } from './crypto.ts';
+
+/** The storage of this device. The connection is made again when the system has dropped it, as iOS does to a sleeping app. */
+export interface Disk { name: string; link: IDBDatabase | null }
+
+const STORES = ['rows', 'local'];
+
+function connect(name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => {
+      for (const store of STORES) request.result.createObjectStore(store);
+    };
+    request.onsuccess = () => {
+      const link = request.result;
+      link.onversionchange = () => link.close();
+      resolve(link);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** One transaction: everything in it happens, or nothing. It is done only once it is safely on the disk. */
+function attempt<T>(link: IDBDatabase, mode: IDBTransactionMode, work: (t: IDBTransaction) => () => T): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = link.transaction(STORES, mode, { durability: 'strict' });
+    t.onabort = () => reject(t.error);
+    try {
+      const result = work(t);
+      t.oncomplete = () => resolve(result());
+    } catch (e) {
+      reject(e as Error);
+      t.abort();
+    }
+  });
+}
+
+const isLost = (e: unknown): boolean => ['InvalidStateError', 'UnknownError'].includes((e as DOMException | null)?.name ?? '');
+
+async function run<T>(disk: Disk, mode: IDBTransactionMode, work: (t: IDBTransaction) => () => T): Promise<T> {
+  try {
+    return await attempt(disk.link!, mode, work);
+  } catch (e) {
+    if (!isLost(e)) throw e;
+    disk.link = await connect(disk.name);
+    return attempt(disk.link, mode, work);
+  }
+}
+
+/** `rows` holds one locked record per id. `local` holds what belongs to this device only. */
+export const openDb = async (name = 'jib'): Promise<Disk> => ({ name, link: await connect(name) });
+
+const entries = <T>(disk: Disk, store: string): Promise<[string, T][]> =>
+  run(disk, 'readonly', (t) => {
+    const keys = t.objectStore(store).getAllKeys();
+    const values = t.objectStore(store).getAll();
+    return () => keys.result.map((k, i) => [String(k), values.result[i] as T]);
+  });
+
+export const readRows = (disk: Disk): Promise<[string, Bytes][]> => entries<Bytes>(disk, 'rows');
+export const readLocal = async (disk: Disk): Promise<Record<string, unknown>> => Object.fromEntries(await entries<unknown>(disk, 'local'));
+
+/** Writes everything or nothing. */
+export const writeAll = (disk: Disk, rows: [string, Bytes][], local: Record<string, unknown> = {}): Promise<void> =>
+  run(disk, 'readwrite', (t) => {
+    for (const [id, bytes] of rows) t.objectStore('rows').put(bytes, id);
+    for (const [key, value] of Object.entries(local)) {
+      if (value === undefined) t.objectStore('local').delete(key);
+      else t.objectStore('local').put(value, key);
+    }
+    return () => undefined;
+  });
+
+export const clearAll = (disk: Disk): Promise<void> =>
+  run(disk, 'readwrite', (t) => {
+    for (const store of STORES) t.objectStore(store).clear();
+    return () => undefined;
+  });

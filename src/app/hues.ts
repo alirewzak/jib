@@ -1,0 +1,24 @@
+import type { IconName } from './shapes.ts';
+
+/** The colour of a category comes from its picture, so there is nothing more to choose. The values are in app.css. */
+const HUES = {
+  orange: ['basket', 'food', 'home'],
+  sky: ['car', 'bus', 'plane', 'file'],
+  brown: ['coffee', 'book', 'camera', 'pet'],
+  teal: ['users', 'scissors', 'laptop', 'lock'],
+  coral: ['gift', 'music'],
+  red: ['health', 'pill', 'trash'],
+  lime: ['dumbbell', 'bike', 'game'],
+  denim: ['shirt', 'study', 'card', 'phone', 'bank', 'save'],
+  cyan: ['wifi', 'swap'],
+  pink: ['home-heart', 'cake', 'baby'],
+  gold: ['package', 'tag', 'fuel', 'face'],
+  green: ['briefcase', 'wallet', 'check', 'arrow-down'],
+  slate: ['shapes', 'tools', 'undo', 'clock'],
+} as const satisfies Record<string, readonly IconName[]>;
+
+export type Hue = keyof typeof HUES;
+
+const byIcon = new Map<string, Hue>(Object.entries(HUES).flatMap(([hue, icons]) => icons.map((icon) => [icon, hue as Hue] as const)));
+
+export const hueOf = (icon: string): Hue => byIcon.get(icon) ?? 'slate';

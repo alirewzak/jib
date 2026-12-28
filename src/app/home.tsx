@@ -1,0 +1,194 @@
+import { useEffect, useRef, useState } from 'react';
+import { fa } from '../core/digits.ts';
+import { type Budget, budgetOf, coveredMonths, limitAt, monthSum, pocketOf, sameTimeLastMonth, sortNewest, spentBy, TOO_FAST, unnamed } from '../core/ledger.ts';
+import { RESALE_ID } from '../core/model.ts';
+import { type Rial, short, toman } from '../core/money.ts';
+import { addMonths, type Day, type Month, monthName, monthOf, shortDay, weekdayName } from '../core/shamsi.ts';
+import { Jib } from './mascot.tsx';
+import { useCount } from './motion.ts';
+import { Icon, Level, Money, Patch, Secret, Thread, TxnRow } from './parts.tsx';
+import { Quilt } from './quilt.tsx';
+import { type Data, toggleVeil, useData, useStore } from './store.ts';
+import { go, moved, openSheet } from './ui.ts';
+
+const DAY = 86_400_000;
+
+/** The pocket greets once each time the app is opened, not on every visit to this page. */
+export const greeting = { due: true };
+
+/** What the user has now, on the belly of the pocket. Money that has just moved is seen going in or out. */
+function Purse({ now, full, sorry }: { now: Rial; full: number; sorry: boolean }) {
+  const veil = useStore((s) => s.prefs.veil);
+  const [greet] = useState(() => greeting.due);
+  useEffect(() => { greeting.due = false; }, []);
+  const shown = useCount(now, greet ? 0 : now);
+  const last = moved.use();
+  const [first] = useState(last);
+  const [seen, setSeen] = useState(last);
+  const news = last === seen ? null : last;
+  const size = String(Math.abs(now)).length;
+
+  return (
+    <div className="purse">
+      <Jib mood={veil ? 'shut' : news?.way === 'in' ? 'joy' : sorry ? 'sorry' : 'glad'} full={full} greet={greet && last === first} act={news?.way}>
+        <button type="button" className="have" onClick={() => go('accounts')} aria-label={veil ? 'موجودی پنهان است، دیدنِ حساب‌ها' : `الان ${toman(now)} تومان داری، دیدنِ حساب‌ها`}>
+          <strong style={{ fontSize: `${Math.min(2.75, 33 / size)}rem` }}><Secret><Money rial={shown} /></Secret></strong>
+          <span>تومان الان داری</span>
+        </button>
+      </Jib>
+      <button type="button" className="face-tap" aria-label={veil ? 'نشان دادنِ موجودی' : 'پنهان کردنِ موجودی'} aria-pressed={veil} onClick={toggleVeil} />
+      {news && (
+        <span key={news.key} className={`fly ${news.way}`} aria-hidden="true" onAnimationEnd={(e) => { if (e.target === e.currentTarget) setSeen(news); }}>
+          <span className="coin play"><Patch icon={news.icon} /></span>
+          {!veil && <b><bdi dir="ltr">{news.way === 'in' ? '+' : '−'}</bdi>{short(news.amount)}</b>}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Room({ budget, month }: { budget: Budget; month: Month }) {
+  const { left, limit, spent, perDay, lead, elapsed } = budget;
+  if (limit === null || left === null) return null;
+  return (
+    <section className="paper room">
+      <h2>تا آخرِ {monthName(month)}</h2>
+      {left > 0 && perDay ? <p className="middle">روزی {short(perDay)} <small>تومان جا داری</small></p> : null}
+      <Thread share={spent / limit} over={left < 0} mark={elapsed} />
+      <p className={left < 0 ? 'say warn' : 'say'}>
+        {left < 0 ? `خرجِ این ماه ${short(-left)} تومان از سقفش بیشتر شده.` : left === 0 ? 'به سقفِ این ماه رسیده‌ای.' : <><Money rial={left} /> تومان از سقفِ {short(limit)} مانده.</>}
+      </p>
+      {lead !== null && (
+        <p className="with-level soft tiny"><Level lead={lead} />{lead > TOO_FAST ? 'خرجت از روزهای ماه جلو زده' : lead < -TOO_FAST ? 'آرام‌تر از روزهای ماه خرج کرده‌ای' : 'خرجت با روزهای ماه جور است'}</p>
+      )}
+    </section>
+  );
+}
+
+function Compare({ data, today }: { data: Data; today: Day }) {
+  const c = sameTimeLastMonth(data.txns, today);
+  if (!c || !c.then) return null;
+  const gap = c.now - c.then;
+  const last = monthName(addMonths(monthOf(today), -1));
+  return (
+    <p className="soft">
+      {Math.abs(gap) < c.then * 0.05 ? `تا امروز تقریباً به اندازه‌ی همین موقعِ ${last} خرج کرده‌ای.`
+        : `تا امروز ${short(Math.abs(gap))} تومان ${gap < 0 ? 'کمتر' : 'بیشتر'} از همین موقعِ ${last} خرج کرده‌ای.`}
+    </p>
+  );
+}
+
+function Lasts({ data, budget, now, month }: { data: Data; budget: Budget; now: number; month: Month }) {
+  if (budget.left === null) return null;
+  const need = (m: Month): number => data.categories.reduce((sum, c) => sum + (c.hidden ? 0 : limitAt(c, m) ?? 0), 0);
+  const { months, until } = coveredMonths(now, Math.max(0, budget.left), month, need);
+  return (
+    <section className="block">
+      <h2>{until ? `با این پول تا آخرِ ${monthName(until)} می‌رسی` : 'این پول به آخرِ ماه نمی‌رسد'}</h2>
+      <ol className="lasts">
+        {months.slice(0, 7).map((m) => {
+          const share = m.need ? m.have / m.need : 1;
+          return <li key={m.month}><span className={share >= 1 ? 'button-hole done' : 'button-hole'}>{share >= 1 && <Icon name="check" size={16} />}</span><small>{monthName(m.month)}</small></li>;
+        })}
+      </ol>
+      <p className="soft tiny">با سقف‌هایی که گذاشته‌ای و بدونِ پولِ تازه.</p>
+    </section>
+  );
+}
+
+function Limits({ data, month }: { data: Data; month: Month }) {
+  const last = addMonths(month, -1);
+  if (monthSum(data.txns, last).out > 0) {
+    return (
+      <section className="paper room">
+        <h2>برای هر دسته یک سقف بگذاریم؟</h2>
+        <p>از روی خرجِ {monthName(last)} برای هر کدام یک عدد پیشنهاد می‌دهم؛ هر کدام را خواستی عوض کن.</p>
+        <button type="button" className="main" onClick={() => openSheet({ kind: 'limits', month })}>پیشنهادها را ببینم</button>
+      </section>
+    );
+  }
+  return (
+    <section className="paper room">
+      <h2>این ماه فقط بنویس</h2>
+      <p>اولِ {monthName(addMonths(month, 1))} از روی خرج‌های خودت برای هر دسته سقف پیشنهاد می‌دهم.</p>
+      <button type="button" className="link" onClick={() => go('budget')}>خودم الان سقف می‌گذارم</button>
+    </section>
+  );
+}
+
+export function Home() {
+  const data = useData();
+  const { today, broken, sample, prefs } = useStore((s) => s);
+  const [greet] = useState(() => greeting.due);
+  const fresh = moved.use();
+  const old = useRef(new Set(data.txns.map((t) => t.id)));
+  const month = monthOf(today);
+  const pocket = pocketOf(data.accounts, data.txns, month);
+  const budget = budgetOf(data.categories, data.txns, month, today);
+  const nameless = unnamed(data.txns);
+  const recent = sortNewest(data.txns).slice(0, 5);
+  const firstSaved = Math.min(...data.txns.map((t) => t.createdAt));
+  const sinceBackup = Math.floor((Date.now() - (prefs.lastBackup ?? firstSaved)) / DAY);
+  const had = pocket.before + pocket.in;
+  const spent = spentBy(data.txns, month);
+  const resale = spent.get(RESALE_ID) ?? 0;
+  // In the first month the sum starts from the day the app was started, unless older days were filled in too.
+  const opened = data.accounts.map((a) => a.openedAt).sort()[0] ?? '';
+  const fromStart = monthOf(opened) === month && !data.txns.some((t) => monthOf(t.day) === month && (t.early || `${t.day} ${t.time}` < opened));
+
+  return (
+    <div className="home" data-greet={greet || undefined}>
+      <header className="home-head">
+        <h1>{weekdayName(today)}، {shortDay(today, today)}</h1>
+        <span>
+          <button type="button" className="round" aria-label="پنهان کردنِ موجودی از چشمِ دیگران" aria-pressed={prefs.veil} onClick={toggleVeil}><Icon name={prefs.veil ? 'eye-off' : 'eye'} /></button>
+          <button type="button" className="round only-phone" aria-label="تنظیمات" onClick={() => go('settings')}><Icon name="settings" /></button>
+        </span>
+      </header>
+
+      <div className="home-a">
+        <Purse now={pocket.now} full={had > 0 ? Math.min(1, Math.max(0, pocket.now / had)) : 0} sorry={budget.left !== null && budget.left < 0} />
+        <div className="sum paper">
+          <p><span>{fromStart ? 'موقعِ شروع داشتی' : `اولِ ${monthName(month)} داشتی`}</span><b><Secret>{short(pocket.before)}</Secret></b></p>
+          <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={15} />این ماه آمد</span><b><Secret>{short(pocket.in)}</Secret></b></button>
+          <button type="button" className="went" onClick={() => go('spending')}><span><Icon name="arrow-up" size={15} />این ماه خرج شد</span><b>{short(pocket.out)}</b>{resale > 0 && <small>{short(resale)} برای فروش</small>}</button>
+        </div>
+        {broken > 0 && <p className="notice warn"><Icon name="warn" />{fa(broken)} مورد از داده باز نشد. آخرین پشتیبان را از تنظیمات برگردان.</p>}
+        {nameless.length > 0 && (
+          <button type="button" className="notice" onClick={() => openSheet({ kind: 'name' })}>
+            <Patch icon="ask" /><span>{fa(nameless.length)} مورد هنوز اسم ندارد</span><b>اسم بگذار</b>
+          </button>
+        )}
+        {!sample && data.txns.length >= 10 && sinceBackup >= 7 && (
+          <button type="button" className="notice" onClick={() => go('settings')}>
+            <Patch icon="save" /><span>{prefs.lastBackup ? `آخرین پشتیبان مالِ ${fa(sinceBackup)} روز پیش است` : 'هنوز پشتیبان نگرفته‌ای'}</span><b>بگیر</b>
+          </button>
+        )}
+        {budget.limit === null ? <Limits data={data} month={month} /> : <Room budget={budget} month={month} />}
+      </div>
+
+      <div className="home-b">
+        {pocket.out > 0 && (
+          <section className="block">
+            <header className="block-head"><h2>این ماه کجا خرج شد</h2><button type="button" className="link" onClick={() => go('budget')}>بودجه</button></header>
+            <Quilt budget={budget} nameless={spent.get('') ?? 0} />
+            <Compare data={data} today={today} />
+          </section>
+        )}
+        <section className="block">
+          <header className="block-head"><h2>آخرین‌ها</h2>{recent.length > 0 && <button type="button" className="link" onClick={() => go('spending')}>همه</button>}</header>
+          {recent.length ? (
+            <div className="receipt">{recent.map((t) => <TxnRow key={t.id} txn={t} data={data} today={today} fresh={fresh !== null && !old.current.has(t.id)} />)}</div>
+          ) : (
+            <div className="empty">
+              <p>اولین خرجت را بنویس: مبلغ را بزن و بگو برای چی بود. همین.</p>
+              <button type="button" className="main" onClick={() => openSheet({ kind: 'entry' })}>ثبتِ اولین خرج</button>
+            </div>
+          )}
+        </section>
+        <Lasts data={data} budget={budget} now={pocket.now} month={month} />
+      </div>
+    </div>
+  );
+}
+

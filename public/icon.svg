@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360" role="img" aria-label="جیب">
+<rect width="360" height="360" fill="#ffc93c"/>
+<g transform="rotate(10 236 110)"><rect x="176" y="46" width="118" height="150" rx="12" fill="#2f9e68"/><rect x="188" y="58" width="94" height="126" rx="6" fill="none" stroke="#bdebd2" stroke-width="5"/></g>
+<g transform="rotate(-8 142 110)"><rect x="66" y="28" width="146" height="160" rx="13" fill="#f4fff9"/><rect x="79" y="41" width="120" height="134" rx="7" fill="none" stroke="#43b27b" stroke-width="7"/><circle cx="139" cy="80" r="21" fill="#43b27b"/></g>
+<path d="M62 122h236c10 0 16 6 16 16v122c0 11-5 18-15 23l-104 46c-10 4-20 4-30 0L61 283c-10-5-15-12-15-23V138c0-10 6-16 16-16z" fill="#2f66ae"/>
+<path d="M62 122h236c10 0 16 6 16 16v28H46v-28c0-10 6-16 16-16z" fill="#24538f"/>
+<path d="M68 144h224M66 188v66c0 7 3 11 9 14l96 42c6 3 12 3 18 0l96-42c6-3 9-7 9-14v-66" fill="none" stroke="#ffd98a" stroke-width="7" stroke-dasharray="17 12" stroke-linecap="round"/>
+<g><circle cx="140" cy="212" r="27" fill="#fff"/><circle cx="220" cy="212" r="27" fill="#fff"/><circle cx="146" cy="215" r="15" fill="#14233a"/><circle cx="214" cy="215" r="15" fill="#14233a"/><circle cx="151" cy="209" r="5" fill="#fff"/><circle cx="219" cy="209" r="5" fill="#fff"/></g>
+<path d="M156 250q24 25 48 0" fill="none" stroke="#ffd98a" stroke-width="9" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,278 @@
+import { useSyncExternalStore } from 'react';
+import type { Account, Category, Rec, Txn } from '../core/model.ts';
+import { CASH_ID, DEFAULT_CATEGORIES } from '../core/model.ts';
+import { merge, touch } from '../core/merge.ts';
+import type { Rial } from '../core/money.ts';
+import { type Day, now } from '../core/shamsi.ts';
+import { clearAll, type Disk, openDb, readLocal, writeAll } from '../vault/db.ts';
+import { addFace, hasFace, openWithFace, removeFace } from '../vault/face.ts';
+import {
+  adoptFile, changePass, createVault, hasVault, loadRecords, makeFile, openFile, openVault, rawKey, saveRecords, type Vault,
+} from '../vault/vault.ts';
+import { sampleRecords } from './sample.ts';
+import { closeSheet, say } from './ui.ts';
+
+/** Choices of this device only. */
+export interface Prefs {
+  /** Minutes away before the app locks itself. 0 locks at once. */
+  lockAfter: number;
+  lastBackup: number | null;
+  lastAccount: string | null;
+  /** Balances are covered, for when others can see the screen. */
+  veil: boolean;
+  /** How high the number keyboard of this phone was the last time. 0 as long as none was seen. */
+  keyboard: number;
+}
+
+export interface State {
+  phase: 'boot' | 'first' | 'locked' | 'open' | 'failed';
+  /** Showing made-up data that is never stored. */
+  sample: boolean;
+  records: ReadonlyMap<string, Rec>;
+  /** Rows that could not be opened. Never zero silently: the user is told. */
+  broken: number;
+  face: boolean;
+  prefs: Prefs;
+  today: Day;
+}
+
+const EMPTY: ReadonlyMap<string, Rec> = new Map();
+const PREFS: Prefs = { lockAfter: 5, lastBackup: null, lastAccount: null, veil: false, keyboard: 0 };
+
+let state: State = { phase: 'boot', sample: false, records: EMPTY, broken: 0, face: false, prefs: PREFS, today: now().day };
+const listeners = new Set<() => void>();
+const set = (patch: Partial<State>): void => {
+  state = { ...state, ...patch };
+  for (const listener of listeners) listener();
+};
+const subscribe = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
+export const getState = (): State => state;
+export const useStore = <T>(pick: (s: State) => T): T => useSyncExternalStore(subscribe, () => pick(state));
+
+/** The live records, sorted into kinds once per change. */
+export interface Data {
+  accounts: Account[];
+  categories: Category[];
+  txns: Txn[];
+}
+
+const views = new WeakMap<ReadonlyMap<string, Rec>, Data>();
+export function dataOf(records: ReadonlyMap<string, Rec>): Data {
+  let data = views.get(records);
+  if (!data) {
+    const live = [...records.values()].filter((r) => !r.deleted);
+    const inOrder = (a: { order: number }, b: { order: number }): number => a.order - b.order;
+    data = {
+      accounts: live.filter((r) => r.type === 'account').sort(inOrder),
+      categories: live.filter((r) => r.type === 'category').sort(inOrder),
+      txns: live.filter((r) => r.type === 'txn'),
+    };
+    views.set(records, data);
+  }
+  return data;
+}
+export const useData = (): Data => useStore((s) => dataOf(s.records));
+
+let db: Disk;
+let vault: Vault | null = null;
+const channel = new BroadcastChannel('jib');
+
+const device = (): string => vault?.device ?? 'sample';
+const newId = (): string => crypto.randomUUID();
+
+async function load(): Promise<void> {
+  const own = vault;
+  if (!own) return;
+  const { records, broken } = await loadRecords(db, own);
+  // Locked in the meantime: nothing may appear on the screen any more.
+  if (vault !== own) return;
+  set({ records: new Map(records.map((r) => [r.id, r])), broken, phase: 'open' });
+}
+
+export async function boot(): Promise<void> {
+  try {
+    db = await openDb();
+    const local = await readLocal(db);
+    set({
+      prefs: { ...PREFS, ...(local.prefs as Partial<Prefs> | undefined) },
+      face: await hasFace(db),
+      phase: (await hasVault(db)) ? 'locked' : 'first',
+    });
+  } catch {
+    set({ phase: 'failed' });
+  }
+}
+
+/** Puts records on the disk first and on the screen after, so the screen never shows something that was not saved. */
+async function save(records: Rec[]): Promise<void> {
+  if (!state.sample) {
+    if (!vault) throw new Error('locked');
+    try {
+      await saveRecords(db, vault, records);
+    } catch (e) {
+      say('ذخیره نشد. جای خالیِ دستگاه را نگاه کن و دوباره بزن.', { warn: true });
+      throw e;
+    }
+    channel.postMessage('changed');
+  }
+  const next = new Map(state.records);
+  for (const r of records) next.set(r.id, r);
+  set({ records: next });
+}
+
+const stamp = (): { id: string; updatedAt: number; by: string } => ({ id: newId(), updatedAt: Date.now(), by: device() });
+
+export async function addTxn(t: Omit<Txn, 'type' | 'id' | 'updatedAt' | 'by' | 'createdAt'>): Promise<Txn> {
+  const record: Txn = { ...t, ...stamp(), type: 'txn', createdAt: Date.now() };
+  await save([record]);
+  if (t.accountId !== state.prefs.lastAccount) await setPrefs({ lastAccount: t.accountId });
+  return record;
+}
+
+export async function addAccount(name: string, opening: Rial): Promise<void> {
+  const at = now();
+  const order = 1 + Math.max(0, ...dataOf(state.records).accounts.map((a) => a.order));
+  await save([{ ...stamp(), type: 'account', name, opening, openedAt: `${at.day} ${at.time}`, active: true, order }]);
+}
+
+export async function addCategory(c: Pick<Category, 'name' | 'icon' | 'essential' | 'limits'>): Promise<void> {
+  const order = 1 + Math.max(0, ...dataOf(state.records).categories.map((x) => x.order));
+  await save([{ ...c, ...stamp(), type: 'category', order }]);
+}
+
+/** Changes one or more records together. */
+export async function change<R extends Rec>(...changes: [record: R, patch: Partial<R>][]): Promise<void> {
+  await save(changes.map(([record, patch]) => touch((state.records.get(record.id) as R | undefined) ?? record, patch, device())));
+}
+
+export async function setPrefs(patch: Partial<Prefs>): Promise<void> {
+  const prefs = { ...state.prefs, ...patch };
+  set({ prefs });
+  if (!state.sample) await writeAll(db, [], { prefs });
+}
+
+export const toggleVeil = (): void => void setPrefs({ veil: !state.prefs.veil });
+
+function firstRecords(accounts: { name: string; opening: Rial }[], cash: Rial, by: string): Rec[] {
+  const at = now();
+  const openedAt = `${at.day} ${at.time}`;
+  const base = { updatedAt: Date.now(), by };
+  return [
+    ...accounts.map((a, order): Account => ({ ...base, id: newId(), type: 'account', ...a, openedAt, active: true, order })),
+    { ...base, id: CASH_ID, type: 'account', name: 'پولِ نقد', opening: cash, openedAt, active: true, order: accounts.length },
+    ...DEFAULT_CATEGORIES.map((c, order): Category => ({ ...base, ...c, type: 'category', order, limits: {} })),
+  ];
+}
+
+export async function start(pass: string, accounts: { name: string; opening: Rial }[], cash: Rial): Promise<void> {
+  vault = await createVault(db, pass, undefined, (by) => firstRecords(accounts, cash, by));
+  void navigator.storage?.persist?.();
+  await load();
+}
+
+export async function startFromFile(text: string, pass: string): Promise<void> {
+  ({ vault } = await adoptFile(db, text, pass));
+  void navigator.storage?.persist?.();
+  await load();
+}
+
+export async function unlock(pass: string): Promise<void> {
+  vault = await openVault(db, pass);
+  await load();
+}
+
+export async function unlockWithFace(): Promise<void> {
+  vault = await openWithFace(db);
+  await load();
+}
+
+export function lock(): void {
+  if (state.sample || state.phase !== 'open') return;
+  vault = null;
+  closeSheet();
+  set({ phase: 'locked', records: EMPTY, broken: 0 });
+}
+
+export async function newPass(from: string, to: string): Promise<void> {
+  await changePass(db, from, to);
+}
+
+/** Checks the passcode now and returns the step that asks for the face, because that step needs a tap of its own. */
+export async function prepareFace(pass: string): Promise<() => Promise<void>> {
+  const raw = await rawKey(db, pass);
+  return async () => {
+    await addFace(db, raw);
+    set({ face: true });
+  };
+}
+
+export async function forgetFace(): Promise<void> {
+  await removeFace(db);
+  set({ face: false });
+}
+
+export const backupText = (): Promise<string> => makeFile(db, vault!, [...state.records.values()]);
+
+export async function bringIn(text: string, pass?: string): Promise<{ added: number; changed: number }> {
+  const theirs = await openFile(text, { vault: vault!, pass });
+  const mine = [...state.records.values()];
+  const merged = merge(mine, theirs);
+  const before = new Map(mine.map((r) => [r.id, r]));
+  await save(merged.records.filter((r) => before.get(r.id) !== r));
+  return { added: merged.added, changed: merged.changed };
+}
+
+export async function wipe(): Promise<void> {
+  await clearAll(db);
+  channel.postMessage('wiped');
+  vault = null;
+  set({ phase: 'first', records: EMPTY, face: false, prefs: PREFS, broken: 0 });
+}
+
+export function showSample(): void {
+  set({ sample: true, phase: 'open', records: new Map(sampleRecords(state.today).map((r) => [r.id, r])) });
+}
+
+export function leaveSample(): void {
+  set({ sample: false, phase: 'first', records: EMPTY });
+}
+
+channel.onmessage = ({ data }) => {
+  if (data === 'wiped') location.reload();
+  else if (!state.sample) void load();
+};
+
+/** Keeps the date right in an app that stays open, and locks it when nobody is there. */
+export function watch(): () => void {
+  let awaySince = 0;
+  let lastTouch = Date.now();
+  const minutes = (since: number): number => (Date.now() - since) / 60_000;
+  const tick = (): void => {
+    const { day } = now();
+    if (day !== state.today) set({ today: day });
+    if (!document.hidden && minutes(lastTouch) >= Math.max(state.prefs.lockAfter, 5)) lock();
+  };
+  const seen = (): void => {
+    if (document.hidden) {
+      awaySince = Date.now();
+      if (state.prefs.lockAfter === 0) lock();
+    } else {
+      if (awaySince && minutes(awaySince) >= state.prefs.lockAfter) lock();
+      lastTouch = Date.now();
+      tick();
+    }
+  };
+  const touched = (): void => void (lastTouch = Date.now());
+  const timer = setInterval(tick, 20_000);
+  document.addEventListener('visibilitychange', seen);
+  for (const type of ['pointerdown', 'keydown', 'scroll']) addEventListener(type, touched, { passive: true, capture: true });
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', seen);
+    for (const type of ['pointerdown', 'keydown', 'scroll']) removeEventListener(type, touched, { capture: true });
+  };
+}
