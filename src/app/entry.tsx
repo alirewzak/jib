@@ -95,6 +95,8 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   const few = amount > 0 && amount < FEW && amount !== sure;
 
   const opened = data.accounts.find((a) => a.id === accountId)?.openedAt.slice(0, 10) ?? '';
+  /** On the first day itself only the user knows whether it was before the balance was typed in. */
+  const before = early && kind !== 'move' && day === opened;
   const save = (what: Partial<Txn>): void => {
     if (!amount) type();
     if (!amount || (kind === 'move' && accountId === toId) || (kind === 'in' && what.source === 'refund' && !what.categoryId)) return setAsked(asked + 1);
@@ -104,7 +106,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
       toId: kind === 'move' ? toId : undefined,
       fee: cost || undefined,
       note: note.trim() || undefined,
-      early: early && kind !== 'move' && day === opened ? true as const : undefined,
+      early: before ? true as const : undefined,
       source: kind === 'in' ? what.source : undefined,
       categoryId: kind === 'move' ? (cost ? MISC_ID : undefined) : what.categoryId || undefined,
     };
@@ -162,16 +164,12 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
       <div className="chips">
         {chip('from', 'wallet', nameOf(data.accounts, accountId), kind === 'in' ? 'به حسابِ' : 'از حسابِ')}
         {kind === 'move' && chip('to', 'next', nameOf(data.accounts, toId), 'به حسابِ')}
-        {chip('day', 'calendar', timed ? `${dayLabel(day, today)}، ${fa(time)}` : dayLabel(day, today), 'زمان')}
+        {chip('day', 'calendar', `${dayLabel(day, today)}${before ? '، قبل از شروع' : timed ? `، ${fa(time)}` : ''}`, 'زمان')}
         {kind === 'move'
           ? chip('fee', 'tag', fee ? `کارمزد ${toman(fee)}` : 'کارمزد', 'کارمزد')
           : chip('note', 'note', note.trim() || 'یادداشت', 'یادداشت')}
       </div>
       {kind !== 'move' && day < opened && <p className="hint">این روز پیش از شروعِ برنامه است؛ در خرج‌ها می‌آید ولی پولِ حساب را عوض نمی‌کند.</p>}
-      {kind !== 'move' && day === opened && (
-        <label className="check"><input type="checkbox" checked={early} onChange={(e) => setEarly(e.target.checked)} />
-          <span>قبل از شروعِ برنامه بوده؛ پولِ حساب را عوض نکن</span></label>
-      )}
       {kind === 'move' && asked > 0 && accountId === toId && <p className="hint warn">دو حسابِ متفاوت انتخاب کن.</p>}
 
       {main && !old && kind !== 'move' && <p className="ask-for">{kind === 'out' ? 'برای چی بود؟' : 'از کجا آمد؟'} یکی را بزن تا ثبت شود.</p>}
@@ -188,6 +186,10 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
         {panel === 'from' && <AccountPick data={data} picked={accountId} onPick={(a) => { setAccountId(a); back(); }} />}
         {panel === 'to' && <AccountPick data={data} picked={toId} onPick={(a) => { setToId(a); back(); }} />}
         {panel === 'day' && <DayPick day={day} time={time} today={today} onPick={(d, t) => { setDay(d); setTime(t); if (t !== time) setTimed(true); if (d !== day) back(); }} />}
+        {panel === 'day' && kind !== 'move' && day === opened && (
+          <label className="check"><input type="checkbox" checked={early} onChange={(e) => { setEarly(e.target.checked); back(); }} />
+            <span>قبل از شروعِ برنامه بوده؛ پولِ حساب را عوض نکن</span></label>
+        )}
         {(panel === 'note' || panel === 'fee') && (
           <form className="note" onSubmit={(e) => { e.preventDefault(); back(); }}>
             {panel === 'note'

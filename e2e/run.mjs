@@ -436,6 +436,18 @@ const scenarios = {
     await app.sheet.waitFor({ state: 'detached' });
     assert.equal(await app.pocket(), 30_000_000);
     assert.match(await app.patch('سلامت'), /۲۵۰ هزار/);
+
+    // The first day itself: bought before the balance was typed in. That is asked only where the time is chosen.
+    await page.locator('.nav .add').click();
+    assert.equal(await app.sheet.getByText('قبل از شروع').count(), 0);
+    await app.type('90000');
+    await app.sheet.getByRole('button', { name: /^زمان/ }).click();
+    await app.sheet.getByText('قبل از شروعِ برنامه بوده').click();
+    await app.sheet.getByRole('button', { name: 'زمان: امروز، قبل از شروع' }).waitFor();
+    await app.pick('سلامت');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 30_000_000);
+    assert.match(await app.patch('سلامت'), /۳۴۰ هزار/);
   },
 
   async backup({ open }) {
