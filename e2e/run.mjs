@@ -1395,6 +1395,138 @@ const scenarios = {
   },
 
   /** Every page at every size: nothing sticks out, text is readable, targets are big enough for a finger. */
+  /** Beside every heading and in every sheet there is a small "i", and its bubble says what that part is for. */
+  async info({ open }) {
+    const app = await open();
+    const { page } = app;
+    const bubble = page.locator('.about');
+    const seen = new Set();
+    /** Headings that say it all: a day, what is left after a filter, and a result. */
+    const missing = () => page.evaluate(() => {
+      const sheet = document.querySelector('dialog[open]:not([data-leaving])');
+      if (sheet) return sheet.querySelector('.info') ? [] : [sheet.querySelector('h2').textContent];
+      return [...document.querySelectorAll('.main-area :is(h1, h2)')].filter((h) => !h.closest('.days, .only, .all-even') && h.textContent !== 'تنظیمات' && !h.nextElementSibling?.matches('.info')).map((h) => h.textContent);
+    });
+    /** Opens every one that is there. It lies in sight, is easy to read, and the next tap does nothing but take it away. */
+    const each = async (where) => {
+      await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity || a.effect.getComputedTiming().endTime > 3000));
+      assert.deepEqual(await missing(), [], `${where}: headings without an "i"`);
+      const inSheet = await app.sheet.count();
+      const all = (inSheet ? app.sheet : page.locator('.main-area')).locator('.info');
+      const count = await all.count();
+      assert.ok(count > 0, `${where} has none`);
+      for (let n = 0; n < count; n++) {
+        const info = all.nth(n);
+        await info.scrollIntoViewIfNeeded();
+        await info.click();
+        await bubble.waitFor();
+        assert.equal(await info.getAttribute('aria-expanded'), 'true');
+        await page.waitForTimeout(350);
+        const [box, view] = [await bubble.locator('.about-in').boundingBox(), await page.evaluate(() => [document.documentElement.clientWidth, innerHeight])];
+        const name = await info.getAttribute('aria-label');
+        assert.ok(box.x >= 8 && box.x + box.width <= view[0] * zoom - 8 && box.y >= 8 && box.y + box.height <= view[1] * zoom - 8, `${where}, ${name}: the bubble is at ${JSON.stringify(box)} in ${view}`);
+        assert.deepEqual(await page.evaluate(audit), [], `${where}, ${name}`);
+        seen.add(name);
+        // On a button of the bar or of the sheet, whichever is there. It must not be pressed by this.
+        const other = await (inSheet ? app.sheet.locator('.round').first() : page.locator('.nav .add')).boundingBox();
+        await page.mouse.click(other.x + other.width / 2, other.y + other.height / 2);
+        await bubble.waitFor({ state: 'detached' });
+        assert.equal(await app.sheet.count(), inSheet, `${where}, ${name}: the tap went through`);
+        assert.equal(await info.getAttribute('aria-expanded'), 'false');
+      }
+    };
+    const leave = async () => { await page.keyboard.press('Escape'); await app.sheet.waitFor({ state: 'detached' }); };
+
+    await app.tap('اول یک نمونه ببینم');
+    await page.locator('.purse').waitFor();
+    await page.waitForTimeout(1_200);
+    for (const place of ['home', 'spending', 'budget', 'accounts', 'settings']) {
+      await app.go(place);
+      await page.waitForTimeout(150);
+      await each(place);
+    }
+    await app.go('home');
+    await page.locator('.block', { hasText: 'دُنگی' }).locator('.row').first().click();
+    await page.locator('.group-head').waitFor();
+    await each('group');
+    await page.locator('.nav .add').click();
+    await each('a shared cost');
+    await app.pick('صاف کردیم');
+    await each('money given back');
+    await leave();
+    await app.button('تغییرِ اسم و آدم‌ها').click();
+    await each('the people of a group');
+    await leave();
+
+    // While an amount is typed: the field keeps the focus, and with it the phone its keyboard.
+    await app.go('home');
+    await page.locator('.nav .add').click();
+    await app.type('12');
+    await app.sheet.locator('.info').click();
+    await bubble.waitFor();
+    await app.type('000');
+    await page.keyboard.press('Escape');
+    await bubble.waitFor({ state: 'detached' });
+    assert.equal(number(await app.sheet.getByLabel('مبلغ، به تومان').inputValue()), 12_000);
+    assert.equal(await app.sheet.count(), 1, 'the first Escape only closes the bubble');
+    await each('entry');
+    await leave();
+    await page.locator('.home-b .row').first().click();
+    await each('an old item');
+    await leave();
+    await app.tap('اسم بگذار');
+    await each('naming');
+    await leave();
+
+    await app.go('budget');
+    await page.locator('.purselet').first().click();
+    await each('a category');
+    await leave();
+    await app.tap('پیشنهاد از روی خرجِ');
+    await each('limits');
+    await leave();
+    await app.go('accounts');
+    await page.locator('.card').first().click();
+    await each('an account');
+    await leave();
+    await app.button('حسابِ تازه').click();
+    await each('a new account');
+    await leave();
+
+    await app.go('home');
+    await page.locator('.offer').getByRole('button', { name: 'وصل کن', exact: true }).click();
+    await each('a message, pasting');
+    await app.sheet.getByLabel('متنِ پیامک').fill('بانک نمونه\nبرداشت: 12,450,000\nحساب: 1002003004005\nمانده: 1,238,610,000\nپیگیری: 77\n1405/10/07-09:42');
+    await app.pick('همین را بخوان');
+    await app.sheet.locator('.facts').waitFor();
+    await each('a message');
+    await app.pick('کارتِ خرید');
+    await app.pick('وصلش کن');
+    await app.pick('راهش بینداز');
+    await app.sheet.locator('.so-far').waitFor();
+    await each('setting up the phone');
+    await leave();
+    await each('home, connected');
+    await app.go('settings');
+    await app.tap('تغییر');
+    await each('what is connected');
+    await leave();
+
+    // With numbers of one's own there are more settings.
+    const own = await app.another();
+    await own.start();
+    await own.go('settings');
+    await own.page.getByText('درباره').waitFor();
+    assert.equal(await own.page.locator('.group > header').count(), await own.page.locator('.group > header .info').count());
+    await own.page.locator('.item', { hasText: 'راهِ برگشت ندارد' }).getByRole('button').click();
+    assert.equal(await own.sheet.locator('.info').count(), 1);
+    await own.page.keyboard.press('Escape');
+    await own.sheet.waitFor({ state: 'detached' });
+    await own.page.locator('.item', { hasText: 'پاک کردنِ همه‌چیز' }).getByRole('button').click();
+    assert.equal(await own.sheet.locator('.info').count(), 1);
+    assert.ok(seen.size >= 24, `only ${seen.size} different ones`);
+  },
+
   async looks({ open }) {
     const pages = ['home', 'spending', 'spending?k=in', 'budget', 'accounts', 'settings'];
     const sizes = [[360, 740], [390, 844], [768, 1024], [900, 700], [1440, 900]].filter(([width]) => !WIDTHS.length || WIDTHS.includes(width));

@@ -5,10 +5,12 @@ import { type Account, ME, MISC_ID, type Source, SOURCES, type Txn } from '../co
 import { type Rial, short, toman } from '../core/money.ts';
 import { type Day, dayLabel, now } from '../core/shamsi.ts';
 import { SPLIT, splitUp } from './cost.tsx';
+import { Info } from './info.tsx';
 import { Jib } from './mascot.tsx';
-import { AmountZone, Chip, Icon, Kinds, Money, nameOf, Patch, Sheet, Tiles, type Tile, TomanField, usableTiles } from './parts.tsx';
+import { AmountZone, Chip, Icon, Kinds, Money, nameOf, Patch, Tiles, type Tile, TomanField, usableTiles } from './parts.tsx';
 import { AccountPick, DayPick } from './picks.tsx';
 import { recordTxn, removeTxn } from './record.ts';
+import { Sheet } from './sheet.tsx';
 import { change, type Data, useData, useStore } from './store.ts';
 import { closeSheet, openSheet, say, useSave } from './ui.ts';
 
@@ -104,6 +106,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
     )}>
       <AmountZone ref={field} first={!old} known={old?.amount} value={amount} onChange={setAmount} missed={asked}
         onEnter={() => (old || kind === 'move' ? save({ categoryId, source }) : field.current!.closest('dialog')!.querySelector<HTMLElement>('.tile')?.focus())}>
+        <Info of={old ? 'oldEntry' : 'entry'} />
         {main && !amount && !asked && often.length > 0 && (
           <div className="often">
             {often.map((f) => (
@@ -188,7 +191,7 @@ export function NameSheet({ first = [] }: { first?: readonly string[] | undefine
     }
   };
   return (
-    <Sheet title={list.length > 1 ? `${fa(list.length)} مورد مانده` : 'همین یکی مانده'} onClose={closeSheet} foot={
+    <Sheet title={list.length > 1 ? `${fa(list.length)} مورد مانده` : 'همین یکی مانده'} about="name" onClose={closeSheet} foot={
       <>
         <button type="button" className="plain" onClick={() => openSheet({ kind: 'entry', id: t.id })}><Icon name="note" size={19} />تغییر</button>
         <button type="button" className="plain" onClick={() => setSkipped([...skipped, t.id])}>فعلاً رد شو</button>

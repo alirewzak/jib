@@ -5,11 +5,14 @@ import { now } from '../core/shamsi.ts';
 import { passLength, samePass } from '../vault/crypto.ts';
 import { canUseFace } from '../vault/face.ts';
 import { BadFile, WrongPass } from '../vault/vault.ts';
-import { Icon, Item, Linger, Sheet } from './parts.tsx';
+import { Title } from './info.tsx';
+import { Linger } from './linger.tsx';
+import { Icon, Item } from './parts.tsx';
 import { faceName, giveFile, isApple, isInstalled, takeFile, useInstall } from './platform.ts';
 import {
   backupText, bringIn, forgetFace, leaveSample, lock, newPass, prepareFace, setPrefs, useStore, wipe,
 } from './store.ts';
+import { Sheet } from './sheet.tsx';
 import { SmsGroup } from './sms.tsx';
 import { say } from './ui.ts';
 
@@ -52,7 +55,7 @@ function PassSheet({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Sheet tall title="عوض کردنِ رمز" onClose={onClose}>
+    <Sheet tall title="عوض کردنِ رمز" about="pass" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <PassName />
         <PassField label="رمزِ فعلی" value={from} onChange={setFrom} first />
@@ -89,7 +92,7 @@ export function FaceSheet({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Sheet tall title={`باز شدن با ${faceName}`} onClose={onClose}>
+    <Sheet tall title={`باز شدن با ${faceName}`} about="face" onClose={onClose}>
       {next ? (
         <>
           <p className="ask">رمز درست بود. حالا خودِ دستگاه از تو می‌خواهد نشانش بدهی.</p>
@@ -111,7 +114,7 @@ function FilePassSheet({ text, onClose }: { text: string; onClose: () => void })
   const [pass, setPass] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   return (
-    <Sheet tall title="رمزِ این فایل" onClose={onClose}>
+    <Sheet tall title="رمزِ این فایل" about="filePass" onClose={onClose}>
       <form onSubmit={(e) => {
         e.preventDefault();
         void bringIn(text, pass).then((r) => { onClose(); say(newsOf(r)); }, (x) => setProblem(fileProblem(x)));
@@ -129,7 +132,7 @@ function FilePassSheet({ text, onClose }: { text: string; onClose: () => void })
 function WipeSheet({ onClose }: { onClose: () => void }) {
   const [typed, setTyped] = useState('');
   return (
-    <Sheet tall title="پاک کردنِ همه‌چیز" onClose={onClose}>
+    <Sheet tall title="پاک کردنِ همه‌چیز" about="wipe" onClose={onClose}>
       <p className="ask small">هر چه روی همین دستگاه نوشته‌ای پاک می‌شود و برنمی‌گردد. فایل‌های پشتیبان می‌مانند.</p>
       <label className="field"><span>برای مطمئن شدن بنویس: پاک کن</span><input value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
       <button type="button" className="main wide danger" disabled={typed.trim() !== 'پاک کن'} onClick={() => { onClose(); void wipe(); }}>همه را پاک کن</button>
@@ -202,7 +205,7 @@ export function Settings() {
       <header className="page-head"><h1>تنظیمات</h1></header>
 
       <section className="paper group">
-        <header><h2>پشتیبان و دستگاهِ دیگر</h2></header>
+        <header><Title of="backup">پشتیبان و دستگاهِ دیگر</Title></header>
         <Item icon="save" title="ساختنِ فایلِ پشتیبان" note={days === null ? 'هنوز نگرفته‌ای' : days === 0 ? 'امروز گرفته‌ای' : `${fa(days)} روز پیش گرفته‌ای`}>
           <button type="button" className="plain" onClick={() => void backup()}>بساز</button>
         </Item>
@@ -223,7 +226,7 @@ export function Settings() {
       <SmsGroup />
 
       <section className="paper group">
-        <header><h2>قفل</h2><button type="button" className="link" onClick={lock}>الان قفل کن</button></header>
+        <header><Title of="lock">قفل</Title><button type="button" className="link" onClick={lock}>الان قفل کن</button></header>
         {canFace && (
           <Item icon="face" title={`باز شدن با ${faceName}`} note={face ? 'روشن است' : 'به‌جای زدنِ رمز'}>
             <button type="button" className="plain" onClick={() => (face ? void forgetFace() : setOpen('face'))}>{face ? 'خاموش کن' : 'روشن کن'}</button>
@@ -241,14 +244,14 @@ export function Settings() {
 
       {!isInstalled && (
         <section className="paper group">
-          <header><h2>نصب</h2></header>
+          <header><Title of="install">نصب</Title></header>
           {install ? <Item icon="laptop" title="نصب روی ویندوز" note="مثلِ یک برنامه‌ی معمولی باز می‌شود."><button type="button" className="plain" onClick={install}>نصب کن</button></Item>
             : isApple ? <InstallSteps /> : <p className="soft">در مرورگرِ اج از منوی بالا نصبِ همین سایت به‌عنوانِ برنامه را بزن.</p>}
         </section>
       )}
 
       <section className="paper group">
-        <header><h2>درباره</h2></header>
+        <header><Title of="version">درباره</Title></header>
         <Item icon="phone" title={`جیب، نسخه‌ی ${fa(__VERSION__)}`} note="همه‌چیز فقط روی همین دستگاه است. برنامه چیزی به جایی نمی‌فرستد." />
         <Item icon="trash" title="پاک کردنِ همه‌چیز"><button type="button" className="plain danger" onClick={() => setOpen('wipe')}>پاک کن</button></Item>
       </section>

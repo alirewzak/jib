@@ -5,6 +5,7 @@ import { RESALE_ID } from '../core/model.ts';
 import { type Rial, short, toman } from '../core/money.ts';
 import { addMonths, type Day, type Month, monthName, monthOf, shortDay, weekdayName } from '../core/shamsi.ts';
 import { GroupsBox, LentLine } from './group.tsx';
+import { Title } from './info.tsx';
 import { Jib } from './mascot.tsx';
 import { useRunning } from './motion.ts';
 import { Icon, Level, Money, Patch, Secret, Thread, TxnRow } from './parts.tsx';
@@ -60,7 +61,7 @@ function Room({ budget, month }: { budget: Budget; month: Month }) {
   if (limit === null || left === null) return null;
   return (
     <section className="paper room">
-      <h2>تا آخرِ {monthName(month)}</h2>
+      <Title of="room">تا آخرِ {monthName(month)}</Title>
       {left > 0 && perDay ? <p className="middle">روزی {short(perDay)} <small>تومان جا داری</small></p> : null}
       <Thread share={spent / limit} over={left < 0} mark={elapsed} />
       <p className={left < 0 ? 'say warn' : 'say'}>
@@ -87,7 +88,7 @@ function Lasts({ data, budget, now, month }: { data: Data; budget: Budget; now: 
   const { months, until } = coveredMonths(now, Math.max(0, budget.left), month, need);
   return (
     <section className="block">
-      <h2>{until ? `با این پول تا آخرِ ${monthName(until)} می‌رسی` : 'این پول به آخرِ ماه نمی‌رسد'}</h2>
+      <Title of="lasts">{until ? `با این پول تا آخرِ ${monthName(until)} می‌رسی` : 'این پول به آخرِ ماه نمی‌رسد'}</Title>
       <ol className="lasts">
         {months.slice(0, 7).map((m) => {
           const share = m.need ? m.have / m.need : 1;
@@ -104,7 +105,7 @@ function Limits({ data, month }: { data: Data; month: Month }) {
   if (monthSum(data.txns, last).out > 0) {
     return (
       <section className="paper room">
-        <h2>برای هر دسته یک سقف بگذاریم؟</h2>
+        <Title of="limit">برای هر دسته یک سقف بگذاریم؟</Title>
         <p>از روی خرجِ {monthName(last)} برای هر کدام یک عدد پیشنهاد می‌دهم؛ هر کدام را خواستی عوض کن.</p>
         <button type="button" className="main" onClick={() => openSheet({ kind: 'limits', month })}>پیشنهادها را ببینم</button>
       </section>
@@ -112,7 +113,7 @@ function Limits({ data, month }: { data: Data; month: Month }) {
   }
   return (
     <section className="paper room">
-      <h2>این ماه فقط بنویس</h2>
+      <Title of="limit">این ماه فقط بنویس</Title>
       <p>اولِ {monthName(addMonths(month, 1))} از روی خرج‌های خودت برای هر دسته سقف پیشنهاد می‌دهم.</p>
       <button type="button" className="link" onClick={() => go('budget')}>خودم الان سقف می‌گذارم</button>
     </section>
@@ -142,7 +143,7 @@ export function Home() {
   return (
     <div className="home" data-greet={greet || undefined}>
       <header className="home-head">
-        <h1>{weekdayName(today)}، {shortDay(today, today)}</h1>
+        <Title of="home" as="h1">{weekdayName(today)}، {shortDay(today, today)}</Title>
         <span>
           <button type="button" className="round" aria-label="پنهان کردنِ موجودی از چشمِ دیگران" aria-pressed={prefs.veil} onClick={toggleVeil}><Icon name={prefs.veil ? 'eye-off' : 'eye'} /></button>
           <button type="button" className="round only-phone" aria-label="تنظیمات" onClick={() => go('settings')}><Icon name="settings" /></button>
@@ -177,7 +178,7 @@ export function Home() {
       <div className="home-b">
         {pocket.out > 0 && (
           <section className="block">
-            <header className="block-head"><h2>این ماه کجا خرج شد</h2><button type="button" className="link" onClick={() => go('budget')}>بودجه</button></header>
+            <header className="block-head"><Title of="where">این ماه کجا خرج شد</Title><button type="button" className="link" onClick={() => go('budget')}>بودجه</button></header>
             <Where budget={budget} nameless={spent.get('') ?? 0} month={month} greet={greet}>
               <Compare data={data} today={today} />
               {resale > 0 && <p>جدا از {short(resale)} خرید برای فروش</p>}
@@ -185,7 +186,7 @@ export function Home() {
           </section>
         )}
         <section className="block">
-          <header className="block-head"><h2>آخرین‌ها</h2>{recent.length > 0 && <button type="button" className="link" onClick={() => go('spending')}>همه</button>}</header>
+          <header className="block-head"><Title of="latest">آخرین‌ها</Title>{recent.length > 0 && <button type="button" className="link" onClick={() => go('spending')}>همه</button>}</header>
           {recent.length ? (
             <div className="receipt">{recent.map((t) => <TxnRow key={t.id} txn={t} data={data} today={today} fresh={fresh !== null && !old.current.has(t.id)} />)}</div>
           ) : (

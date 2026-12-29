@@ -5,6 +5,7 @@ import { RESALE_ID, SOURCES, type Txn } from '../core/model.ts';
 import { short, toman } from '../core/money.ts';
 import { type Day, dayLabel, monthLabel, type Month, monthOf } from '../core/shamsi.ts';
 import { hueOf } from './hues.ts';
+import { Title } from './info.tsx';
 import { EmptyPocket } from './mascot.tsx';
 import { describe, Icon, Kinds, MonthGrid, MonthSwitch, nameOf, Patch, Thread, TxnRow, worthOf } from './parts.tsx';
 import { useWide } from './platform.ts';
@@ -113,7 +114,7 @@ export function Spending() {
   return (
     <div className="page">
       <header className="page-head">
-        <h1>تراکنش‌ها</h1>
+        <Title of="spending" as="h1">تراکنش‌ها</Title>
         <MonthSwitch month={month} last={monthOf(today)} onChange={(m) => { setMonth(m); setPicked(null); }} />
       </header>
       {!onlyIn && (

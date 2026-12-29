@@ -2,8 +2,9 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { en, fa } from '../core/digits.ts';
 import { hidesCodes, keyOf, split } from '../core/sms.ts';
 import { Jib } from './mascot.tsx';
-import { Icon, Sheet } from './parts.tsx';
+import { Icon } from './parts.tsx';
 import { isApple } from './platform.ts';
+import { Sheet } from './sheet.tsx';
 import { CODE_WORD, CUT, HIDING, wordsOf } from './sms.tsx';
 import { getState, setPrefs, useData, useStore } from './store.ts';
 import { closeSheet, say } from './ui.ts';
@@ -262,7 +263,7 @@ export function GuideSheet({ of }: { of?: string | undefined }) {
   }
 
   return (
-    <Sheet tall title={step.title} onClose={closeSheet} foot={
+    <Sheet tall title={step.title} about="guide" onClose={closeSheet} foot={
       <>
         {at > 0 && <button type="button" className="plain" onClick={() => to(at - 1)}>قبلی</button>}
         <button type="button" className="main" onClick={() => (last ? void check() : to(at + 1))}>{last ? 'اعلان آمد؛ نگاه کن' : 'انجام شد، بعدی'}</button>

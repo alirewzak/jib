@@ -7,10 +7,12 @@ import { dayLabel, now } from '../core/shamsi.ts';
 import { type Asked, entriesOf, hidesCodes, learn, read, type Reading, sortOut, type Spot, toldOf, wordBefore } from '../core/sms.ts';
 import { nextName } from './accounts.tsx';
 import type { Hue } from './hues.ts';
+import { Info, Title } from './info.tsx';
 import { Jib } from './mascot.tsx';
-import { Icon, Item, Kinds, MoneyInput, nameOf, Patch, Sheet } from './parts.tsx';
+import { Icon, Item, Kinds, MoneyInput, nameOf, Patch } from './parts.tsx';
 import { takeFile } from './platform.ts';
 import { newsOf, showMoved } from './record.ts';
+import { Sheet } from './sheet.tsx';
 import { change, type Data, dataOf, getState, newAccount, newFeed, recordSms, setPrefs, useData, useStore } from './store.ts';
 import { cell, closeSheet, openSheet, say, sheet } from './ui.ts';
 
@@ -239,7 +241,7 @@ function Ask({ asked: { key: id, text, reading, shop }, left, work }: { asked: A
 
   const lacks = missed > 0 && (amount === null ? 'مبلغ را در پیامک نشانم بده.' : !way ? 'بگو پول رفت یا آمد.' : !accountId ? 'بگو مالِ کدام حساب است.' : isNew && !name.trim() ? 'اسمِ حسابِ تازه را بنویس.' : null);
   return (
-    <Sheet tall title="این پیامک را یادم بده" onClose={closeSheet} foot={
+    <Sheet tall title="این پیامک را یادم بده" about="lesson" onClose={closeSheet} foot={
       <>
         <button type="button" className="plain" onClick={skip}>لازم نیست</button>
         <button type="button" className="main" onClick={connect}>وصلش کن</button>
@@ -292,7 +294,7 @@ function Paste() {
   const [text, setText] = useState('');
   const example = useMemo(() => read(EXAMPLE, today), [today]);
   return (
-    <Sheet tall title="پیامکِ بانک" onClose={closeSheet} foot={<button type="button" className="main" onClick={() => void (text.trim() ? take(text).catch(() => {}) : takeCopied())}><Icon name="message" size={20} />{text.trim() ? 'همین را بخوان' : 'بچسبان'}</button>}>
+    <Sheet tall title="پیامکِ بانک" about="sms" onClose={closeSheet} foot={<button type="button" className="main" onClick={() => void (text.trim() ? take(text).catch(() => {}) : takeCopied())}><Icon name="message" size={20} />{text.trim() ? 'همین را بخوان' : 'بچسبان'}</button>}>
       <div className="example" aria-hidden="true"><Bubble text={EXAMPLE} spots={example.spots} at={example.at} /></div>
       <ol className="how">
         <li>یک پیامکِ همان بانک را در برنامه‌ی پیام‌ها نگه دار و کپی کن.</li>
@@ -362,7 +364,7 @@ export function FeedSheet({ id }: { id: string }) {
       say(`پیامکِ ${name} جدا شد`, { icon: 'message', undo: () => void change<Feed>(...feeds.map((f): [Feed, Partial<Feed>] => [f, { deleted: undefined }])) }), () => {});
   };
   return (
-    <Sheet title={`پیامکِ ${name}`} onClose={closeSheet} foot={<button type="button" className="plain danger" onClick={cut}>جدا کن</button>}>
+    <Sheet title={`پیامکِ ${name}`} about="feed" onClose={closeSheet} foot={<button type="button" className="plain danger" onClick={cut}>جدا کن</button>}>
       <dl className="told">
         {marks.length > 0 && <div><dt>شماره‌ی حساب در پیامک</dt><dd><bdi dir="ltr">{fa(marks.join('  '))}</bdi></dd></div>}
         <div><dt>نوشته‌شده از پیامک</dt><dd>{fa(items.length)} مورد</dd></div>
@@ -389,7 +391,7 @@ export function SmsGroup() {
   const shops = guideDone.includes(CODE_WORD);
   return (
     <section className="paper group">
-      <header><h2>پیامکِ بانک</h2></header>
+      <header><Title of="sms">پیامکِ بانک</Title></header>
       {joined.map((a) => (
         <Item key={a.id} icon="message" title={a.name} note={`${fa(itemsOf(data, a.id).length)} مورد از پیامک نوشته شده`}>
           <button type="button" className="plain" onClick={() => openSheet({ kind: 'feed', id: a.id })}>تغییر</button>
@@ -424,7 +426,7 @@ export function SmsBox() {
   if (data.feeds.length) {
     return (
       <>
-        <button type="button" className="read-sms" onClick={() => void takeCopied()}><Patch icon="message" size={19} /><span>پیامک‌های تازه را بخوان</span></button>
+        <div className="with-info"><button type="button" className="read-sms" onClick={() => void takeCopied()}><Patch icon="message" size={19} /><span>پیامک‌های تازه را بخوان</span></button><Info of="readSms" /></div>
         {codesShown
           ? <button type="button" className="notice" onClick={() => openSheet({ kind: 'guide', word: CODE_WORD })}><Patch icon="lock" /><span>گوشی خودِ رمزها را هم در فایل می‌نویسد</span><b>درستش کن</b></button>
           : guideAt > 0 && <button type="button" className="notice" onClick={() => openSheet({ kind: 'guide' })}><Patch icon="phone" /><span>راه انداختنِ گوشی نیمه‌کاره است</span><b>ادامه بده</b></button>}
@@ -435,7 +437,7 @@ export function SmsBox() {
   return (
     <div className="offer paper">
       <Patch icon="message" />
-      <p><b>ثبتِ خودکارِ خرج‌ها</b><small>با پیامکِ بانک</small></p>
+      <div><b>ثبتِ خودکارِ خرج‌ها</b><div className="titled"><small>با پیامکِ بانک</small><Info of="sms" /></div></div>
       <button type="button" className="plain" onClick={() => openSheet({ kind: 'sms' })}>وصل کن</button>
       <button type="button" className="round" aria-label="فعلاً نه" onClick={() => void setPrefs({ smsLater: true })}><Icon name="x" size={18} /></button>
     </div>

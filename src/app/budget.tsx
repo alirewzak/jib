@@ -5,8 +5,10 @@ import { type Category, RESALE_ID } from '../core/model.ts';
 import { type Rial, short } from '../core/money.ts';
 import { addMonths, type Month, monthName, monthOf } from '../core/shamsi.ts';
 import { hueOf } from './hues.ts';
-import { Icon, Money, MoneyInput, MonthSwitch, Patch, Sheet, Thread } from './parts.tsx';
+import { Title } from './info.tsx';
+import { Icon, Money, MoneyInput, MonthSwitch, Patch, Thread } from './parts.tsx';
 import { CATEGORY_ICONS } from './shapes.ts';
+import { Sheet } from './sheet.tsx';
 import { addCategory, change, useData, useStore } from './store.ts';
 import { closeSheet, go, openSheet, say, useSave } from './ui.ts';
 
@@ -43,7 +45,7 @@ export function BudgetPage() {
 
   return (
     <div className="page">
-      <header className="page-head"><h1>بودجه</h1><MonthSwitch month={month} last={addMonths(current, 1)} onChange={setMonth} /></header>
+      <header className="page-head"><Title of="budget" as="h1">بودجه</Title><MonthSwitch month={month} last={addMonths(current, 1)} onChange={setMonth} /></header>
       {b.limit !== null && b.left !== null ? (
         <section className="paper room">
           <p className="middle"><Money rial={Math.abs(b.left)} /> <small>{b.left < 0 ? 'تومان بیشتر از سقف' : 'تومان جا داری'}</small></p>
@@ -88,7 +90,7 @@ export function CategorySheet({ id, month }: { id?: string | undefined; month: M
   };
 
   return (
-    <Sheet tall title={old?.name ?? 'دسته‌ی تازه'} onClose={closeSheet} foot={
+    <Sheet tall title={old?.name ?? 'دسته‌ی تازه'} about="category" onClose={closeSheet} foot={
       <>
         {old && <button type="button" className="plain" onClick={() => go('spending', `c=${old.id}&m=${month}`)}>خرج‌هایش</button>}
         <button type="button" className="main" onClick={save}>ذخیره</button>
@@ -133,7 +135,7 @@ export function LimitsSheet({ month }: { month: Month }) {
     say('سقف‌ها گذاشته شد');
   };
   return (
-    <Sheet tall title={`سقفِ ${monthName(month)}`} onClose={closeSheet} foot={
+    <Sheet tall title={`سقفِ ${monthName(month)}`} about="limits" onClose={closeSheet} foot={
       <><span className="foot-sum">جمع: {short(total)} تومان</span><button type="button" className="main" onClick={() => saving(write)}>همین‌ها خوب است</button></>
     }>
       <p className="soft">از روی خرجِ {monthName(last)}، کمی رو به بالا گرد شده. جای خالی یعنی بدونِ سقف.</p>

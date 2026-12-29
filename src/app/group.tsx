@@ -7,6 +7,7 @@ import { type Day, dayLabel, now } from '../core/shamsi.ts';
 import { isEven, letterOf, type Payment, type Standing, standings } from '../core/split.ts';
 import { itemsOf, movesOf } from './cost.tsx';
 import { Lights, useGlow } from './glow.tsx';
+import { Title } from './info.tsx';
 import { Jib } from './mascot.tsx';
 import { useRunning } from './motion.ts';
 import { calledOf, Icon, Money, Patch } from './parts.tsx';
@@ -46,7 +47,7 @@ export function GroupsBox() {
   if (!groups.length) return null;
   return (
     <section className="block">
-      <header className="block-head"><h2>دُنگی</h2><button type="button" className="link" onClick={() => go('accounts')}>همه</button></header>
+      <header className="block-head"><Title of="groups">دُنگی</Title><button type="button" className="link" onClick={() => go('accounts')}>همه</button></header>
       <div className="receipt">{groups.map((g) => <GroupRow key={g.id} group={g} data={data} from="home" />)}</div>
     </section>
   );
@@ -59,7 +60,7 @@ export function Groups() {
   const add = <button type="button" className="plain" onClick={() => openSheet({ kind: 'group' })}><Icon name="plus" size={19} />جمعِ تازه</button>;
   return (
     <section className="block groups">
-      <header className="block-head"><h2>دُنگی</h2></header>
+      <header className="block-head"><Title of="groups">دُنگی</Title></header>
       {on.length > 0 ? <div className="receipt">{on.map((g) => <GroupRow key={g.id} group={g} data={data} from="accounts" />)}</div> : (
         <div className="paper invite">
           <Patch icon="pizza" size={26} />
@@ -122,7 +123,7 @@ function Settling({ group, moves, onShare }: { group: Group; moves: readonly Pay
   };
   return (
     <section className="block">
-      <header className="block-head"><h2>چطور صاف شود</h2></header>
+      <header className="block-head"><Title of="settle">چطور صاف شود</Title></header>
       <ul className="receipt settle">
         {moves.map((m) => (
           <li key={`${m.from}${m.to}`} className="row">
@@ -176,7 +177,7 @@ export function GroupPage() {
     <div className="page narrow">
       <header className="page-head group-head">
         <button type="button" className="round" aria-label="برگشت" onClick={() => go(query.get('from') === 'home' ? 'home' : 'accounts')}><Icon name="prev" /></button>
-        <h1>{group.name}</h1>
+        <Title of="group" as="h1">{group.name}</Title>
         <button type="button" className="round" aria-label="تغییرِ اسم و آدم‌ها" onClick={() => openSheet({ kind: 'group', id: group.id })}><Icon name="note" size={20} /></button>
       </header>
       {items.length === 0 ? (
@@ -199,7 +200,7 @@ export function GroupPage() {
             </section>
           )}
           <section className="block">
-            <header className="block-head"><h2>خرج‌ها</h2><button type="button" className="link" onClick={add}>خرجِ تازه</button></header>
+            <header className="block-head"><Title of="costs">خرج‌ها</Title><button type="button" className="link" onClick={add}>خرجِ تازه</button></header>
             <div className="receipt">{sortNewest(items).map((t) => <CostRow key={t.id} t={t} group={group} today={today} />)}</div>
           </section>
         </>

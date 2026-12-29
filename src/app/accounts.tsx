@@ -6,7 +6,9 @@ import { type Rial, toman } from '../core/money.ts';
 import { dayLabel, now, sooner } from '../core/shamsi.ts';
 import { toldOf } from '../core/sms.ts';
 import { Groups } from './group.tsx';
-import { Icon, Money, MoneyInput, Patch, Secret, Sheet } from './parts.tsx';
+import { Title } from './info.tsx';
+import { Icon, Money, MoneyInput, Patch, Secret } from './parts.tsx';
+import { Sheet } from './sheet.tsx';
 import { addAccount, addTxn, change, useData, useStore } from './store.ts';
 import { closeSheet, openSheet, say, useSave } from './ui.ts';
 
@@ -17,7 +19,7 @@ export function AccountsPage() {
   const off = data.accounts.filter((a) => !a.active);
   return (
     <div className="page narrow">
-      <header className="page-head"><h1>حساب‌ها</h1></header>
+      <header className="page-head"><Title of="accounts" as="h1">حساب‌ها</Title></header>
       {/* Bank cards standing in the pocket, each one a little lower than the one behind it. */}
       <div className="wallet">
         {on.map((a, i) => (
@@ -35,7 +37,7 @@ export function AccountsPage() {
         </div>
       </div>
       {off.length > 0 && (
-        <section className="receipt"><header><h2>کنار گذاشته</h2></header>{off.map((a) => (
+        <section className="receipt"><header><Title of="off">کنار گذاشته</Title></header>{off.map((a) => (
           <button type="button" key={a.id} className="row" onClick={() => openSheet({ kind: 'account', id: a.id })}>
             <Patch icon="bank" /><span className="row-main"><b>{a.name}</b></span><span className="row-end"><Secret><Money rial={money.get(a.id)!} /></Secret></span>
           </button>
@@ -70,7 +72,7 @@ function NewAccount() {
     });
   };
   return (
-    <Sheet tall title="حسابِ تازه" onClose={closeSheet} foot={<button type="button" className="main" onClick={save}>اضافه کن</button>}>
+    <Sheet tall title="حسابِ تازه" about="newAccount" onClose={closeSheet} foot={<button type="button" className="main" onClick={save}>اضافه کن</button>}>
       <div className="banks">{BANKS.map((b) => <button type="button" key={b} onClick={() => setName(nextName(b, data.accounts.map((a) => a.name)))}>{b}</button>)}</div>
       <label className="field"><span>اسمِ حساب</span><input value={name} maxLength={30} onChange={(e) => setName(e.target.value)} /></label>
       {asked && !name.trim() && <p className="hint warn">اسمِ حساب را بنویس یا یک بانک را بزن.</p>}
@@ -112,7 +114,7 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
   };
 
   return (
-    <Sheet tall title={account.name} onClose={closeSheet} foot={
+    <Sheet tall title={account.name} about="account" onClose={closeSheet} foot={
       <>
         {!used && <button type="button" className="plain danger" onClick={() => saving(remove)}><Icon name="trash" size={19} />پاک کن</button>}
         <button type="button" className="main" onClick={() => saving(save)}>ذخیره</button>

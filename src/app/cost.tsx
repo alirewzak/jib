@@ -5,11 +5,13 @@ import { type Group, ME, MISC_ID, type Person, type Shared, type Txn } from '../
 import { type Rial, short, toman } from '../core/money.ts';
 import { dayLabel, now } from '../core/shamsi.ts';
 import { namesIn, payments, personFor, splitCost, standings, usualGroup, usualPayer } from '../core/split.ts';
-import { AmountZone, calledOf, Chip, Icon, Kinds, nameOf, Patch, Sheet, type Tile, Tiles, usableTiles } from './parts.tsx';
+import { Info } from './info.tsx';
+import { AmountZone, calledOf, Chip, Icon, Kinds, nameOf, Patch, type Tile, Tiles, usableTiles } from './parts.tsx';
 import { type Amounts, Head, OwnAmounts, People } from './people.tsx';
 import { AccountPick, DayPick } from './picks.tsx';
 import { newsOf, removeTxn, sayRecorded } from './record.ts';
 import { CATEGORY_ICONS, type IconName } from './shapes.ts';
+import { Sheet } from './sheet.tsx';
 import { addGroup, addTxn, change, type Data, dataOf, getState, useData, useStore } from './store.ts';
 import { closeSheet, type CostStart, go, openSheet, say, type SheetState, useSave } from './ui.ts';
 
@@ -168,7 +170,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const each = parts && who.among.length > 1 && !who.own ? parts[who.among.at(-1)!]! : 0;
 
   return (
-    <Sheet tall title={known === 'in' ? 'کی پس داد؟' : old ? 'ویرایشِ دُنگی' : 'دُنگی'} onClose={closeSheet} head={known !== 'in' && (
+    <Sheet tall title={known === 'in' ? 'کی پس داد؟' : old ? 'ویرایشِ دُنگی' : 'دُنگی'} about={known === 'in' ? 'cost' : undefined} onClose={closeSheet} head={known !== 'in' && (
       <Kinds label="نوع" value={back ? 'back' : 'cost'} of={WAYS} onPick={(way) => { setBack(way === 'back'); setPanel('none'); setAsked(0); }} />
     )} foot={
       <>
@@ -177,6 +179,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
       </>
     }>
       <AmountZone ref={field} first={!total} known={old?.amount} value={amount} onChange={setAmount} missed={asked} onEnter={() => field.current!.blur()}>
+        {known !== 'in' && <Info of="cost" />}
         {!amount && added > 0 && <p className="amount-words">جمعِ سهم‌ها {toman(added)} تومان است</p>}
         {moves.length > 0 && (
           <div className="often">
@@ -328,7 +331,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
   const shown: Group = { ...(old ?? { id: '', updatedAt: 0, by: '', type: 'group', createdAt: 0 }), name, icon, people: [{ id: ME, name: 'من' }, ...list.map((r): Person => ({ id: r.id ?? `new-${r.key}`, name: r.name }))] };
 
   return (
-    <Sheet tall title={old ? 'تغییرِ این جمع' : 'با کی خرج می‌کنی؟'} onClose={closeSheet} foot={
+    <Sheet tall title={old ? 'تغییرِ این جمع' : 'با کی خرج می‌کنی؟'} about="people" onClose={closeSheet} foot={
       <>
         {old && !used.size && <button type="button" className="plain danger" onClick={remove}><Icon name="trash" size={19} />پاک کن</button>}
         <button type="button" className="main" onClick={save}>{old ? 'ذخیره' : cost ? 'ادامه' : 'بساز'}</button>
