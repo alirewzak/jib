@@ -85,6 +85,8 @@ function WhereFrom({ txns, month }: { txns: readonly Txn[]; month: Month }) {
 
 /** So much of what was found is shown at once. A year of items would keep a phone busy for seconds, with every letter. */
 const AT_ONCE = 60;
+/** Amounts are found with and without what stands between their digits. */
+const bare = (text: string): string => plain(text).replace(/(?<=\d)[٬,](?=\d)/g, '');
 
 export function Spending() {
   const data = useData();
@@ -100,15 +102,16 @@ export function Spending() {
   const onlyIn = query.get('k') === 'in';
   const wide = useWide();
 
-  const words = plain(search).split(' ').filter(Boolean);
+  const words = bare(search).split(' ').filter(Boolean);
   const own = data.txns.filter((t) => (onlyIn ? t.kind === 'in' && t.source !== 'refund' && !t.shared : !category || t.categoryId === category));
   const searching = words.length > 0;
   /** Everything that is said about each item, once for a whole search. */
   const texts = useMemo(() => new Map((searching ? data.txns : []).map((t) => {
     const { title, sub } = describe(t, data);
-    return [t, plain(`${title} ${sub} ${toman(worthOf(t))} ${toman(t.amount)}`.replaceAll('٬', ''))];
+    return [t, bare(`${title} ${sub} ${toman(worthOf(t))} ${toman(t.amount)}`)];
   })), [data, searching]);
-  const found = searching ? sortNewest(own.filter((t) => words.every((w) => texts.get(t)!.includes(w)))) : [];
+  // Nothing is left out, whatever the page was opened for: the field says that it looks everywhere.
+  const found = searching ? sortNewest(data.txns.filter((t) => words.every((w) => texts.get(t)!.includes(w)))) : [];
   const look = (text: string): void => {
     setSearch(text);
     setMost(AT_ONCE);

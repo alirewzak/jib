@@ -35,7 +35,7 @@ function measure(): void {
   const { phase, prefs } = getState();
   const upright = root.clientHeight > root.clientWidth;
   if (up && upright && phase === 'open' && gone !== prefs.keyboard && typing()?.inputMode === 'numeric') {
-    setPrefs({ keyboard: gone }).catch(() => { /* only a comfort */ });
+    setPrefs({ keyboard: gone }, true).catch(() => { /* only a comfort */ });
   }
 }
 

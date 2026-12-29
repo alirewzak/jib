@@ -8,11 +8,15 @@ import { Jib, type Mood } from './mascot.tsx';
 import { Icon, MoneyInput, NewVersion } from './parts.tsx';
 import { faceName, isApple, isInstalled, takeFile } from './platform.ts';
 import { fileProblem, InstallSteps, PassAdvice, PassField, PassName, passProblem } from './settings.tsx';
-import { prepareFace, showSample, start, startFromFile, unlock, unlockWithFace, useStore, wipe } from './store.ts';
+import { boot, followState, getState, prepareFace, showSample, start, startFromFile, unlock, unlockWithFace, useStore, wipe } from './store.ts';
 import { cell } from './ui.ts';
 
 /** The new passcode, kept for one screen only: the one that offers Face ID right after the first start. */
 export const offer = cell<string | null>(null);
+// Locked before the question was answered: then the passcode may not stay in the memory.
+followState(() => {
+  if (getState().phase === 'locked' && offer.get() !== null) offer.set(null);
+});
 
 /** The pocket at the top of the screens before the app opens. While a passcode is typed it politely looks away. */
 const Doorman = ({ mood = 'glad', full = 1, greet = false, small = false, no = 0 }: { mood?: Mood; full?: number; greet?: boolean; small?: boolean; no?: number }) => (
@@ -44,6 +48,8 @@ export function First() {
       await work();
     } catch (e) {
       offer.set(null);
+      // Another window was faster. What it began is behind the lock.
+      if (e instanceof Error && e.message === 'already in use') return boot();
       setProblem(step === 'file' ? fileProblem(e) : 'ذخیره نشد. جای خالیِ دستگاه را نگاه کن و دوباره بزن.');
       setBusy(false);
     }
@@ -146,11 +152,16 @@ export function Lock() {
       if (loud) setProblem('باز نشد. رمز را بزن.');
     }
   };
-  // Asks for the face by itself once; if the system wants a tap first, the button below is there.
+  // Asks for the face by itself once somebody looks; if the system wants a tap first, the button below is there.
   useEffect(() => {
-    if (!face || asked.current) return;
-    asked.current = true;
-    void withFace(false);
+    const ask = (): void => {
+      if (!face || asked.current || document.hidden) return;
+      asked.current = true;
+      void withFace(false);
+    };
+    ask();
+    document.addEventListener('visibilitychange', ask);
+    return () => document.removeEventListener('visibilitychange', ask);
   }, [face]);
 
   const open = async (): Promise<void> => {

@@ -24,6 +24,8 @@ export function startTaps(): void {
     if (last && on !== last.on && at - last.at < TWICE && Math.hypot(x - last.x, y - last.y) < NEAR) {
       e.preventDefault();
       e.stopPropagation();
+      // A third one in a row was not meant for it either.
+      last = { ...last, at };
       return step('second tap, left out');
     }
     last = { at, x, y, on };

@@ -10,7 +10,7 @@ import { drawSmall, readPicture } from './pictures.ts';
 import { giveFile, isApple } from './platform.ts';
 import { placeName, reportOf } from './report.ts';
 import { Sheet, useChanged } from './sheet.tsx';
-import { useStore } from './store.ts';
+import { noteKey, useStore } from './store.ts';
 import { closeNote, type NoteStart, openNote, say, useSave } from './ui.ts';
 
 const KINDS: readonly [Note['kind'], string][] = [['problem', 'مشکل'], ['idea', 'ایده']];
@@ -81,6 +81,7 @@ export function NoteSheet({ id, place }: NoteStart) {
   };
 
   const save = (): void => saving(async () => {
+    const key = noteKey();
     await reading.current;
     const { text, kind } = said.current;
     if (!text.trim() && !latest.current.length) {
@@ -91,7 +92,7 @@ export function NoteSheet({ id, place }: NoteStart) {
     const { given: _, ...before }: Partial<Note> & Pick<Note, 'id' | 'at' | 'facts'> = old ?? { id: crypto.randomUUID(), at: Date.now(), facts, ...(place ? { place } : {}) };
     const gone = (old?.pictures ?? []).filter((p) => !latest.current.includes(p)).map((p) => p.id);
     const fresh = new Map([...added.current].filter(([one]) => latest.current.some((p) => p.id === one)));
-    await keepNote({ ...before, kind, text: text.trim(), pictures: latest.current }, fresh, gone);
+    await keepNote({ ...before, kind, text: text.trim(), pictures: latest.current }, fresh, gone, key);
     say(old ? 'تغییر ذخیره شد' : 'ثبت شد؛ فایلش در تنظیمات است', { icon: PICTURE[kind] });
     return closeNote;
   });
@@ -157,6 +158,7 @@ export function NotesGroup() {
 
   const give = async (which: Which): Promise<void> => {
     if (busy) return;
+    const key = noteKey();
     setBusy(which);
     try {
       const file = ready?.which === which ? ready.file : await reportOf(lists[which]);
@@ -164,7 +166,7 @@ export function NotesGroup() {
       if (how === 'again') return setReady({ file, which });
       setReady(null);
       if (how === 'no') return;
-      if (which === 'fresh') await markGiven(fresh);
+      if (which === 'fresh') await markGiven(fresh, key);
       say(which === 'old' ? 'فایل را گرفتی' : 'فایل را گرفتی؛ این موردها رفت زیرِ «قبلاً گرفته‌ای»', { icon: 'check' });
     } catch {
       say('فایل ساخته نشد. یک بارِ دیگر بزن.', { warn: true });

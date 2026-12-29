@@ -6,7 +6,7 @@ import { Icon } from './parts.tsx';
 import { isApple } from './platform.ts';
 import { Sheet } from './sheet.tsx';
 import { CODE_WORD, CUT, HIDING, wordsOf } from './sms.tsx';
-import { getState, setPrefs, useData, useStore } from './store.ts';
+import { choose, getState, setPrefs, useData, useStore } from './store.ts';
 import { closeSheet, say } from './ui.ts';
 
 /*
@@ -226,7 +226,7 @@ export function GuideSheet({ of }: { of?: string | undefined }) {
     setProblem(null);
     setAt(next);
     // What is finished is only looked at again.
-    if (!guideDone.includes(word)) void setPrefs({ guideAt: next });
+    if (!guideDone.includes(word)) choose({ guideAt: next });
     body.current?.closest('.sheet-body')?.scrollTo(0, 0);
   };
 
@@ -271,7 +271,7 @@ export function GuideSheet({ of }: { of?: string | undefined }) {
     }>
       <div ref={body} className="so-far" role="img" aria-label={`قدمِ ${fa(at + 1)} از ${fa(steps.length)}`}>{steps.map((s, i) => <i key={s.title} data-done={i <= at || undefined} />)}</div>
       {!isApple && at === 0 && <p className="hint">این کارها روی خودِ آیفون است. جیب را آن‌جا باز کن تا دکمه‌های کپی هم به کارت بیاید.</p>}
-      <div key={at} className="guide">{step.body(word, usual[0]!)}</div>
+      <div key={`step${at}`} className="guide">{step.body(word, usual[0]!)}</div>
       {problem && <p key={problem.n} className="hint warn nope" role="alert">{problem.text}</p>}
     </Sheet>
   );

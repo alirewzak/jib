@@ -1,4 +1,4 @@
-import 'fake-indexeddb/auto';
+import './browser.ts';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { balances, limitAt } from '../src/core/ledger.ts';
 import { CASH_ID, type Category, type Txn } from '../src/core/model.ts';
@@ -7,16 +7,7 @@ import { GAP_NOTE } from '../src/core/typed.ts';
 
 type Store = typeof import('../src/app/store.ts');
 
-// Just enough of a browser for the store. Every window has a store of its own, and all share one disk.
-const nothing = (): void => {};
-vi.stubGlobal('location', { hash: '', replace: nothing, reload: nothing });
-vi.stubGlobal('history', { pushState: nothing, replaceState: nothing, back: nothing });
-vi.stubGlobal('document', { hidden: false, addEventListener: nothing, removeEventListener: nothing, documentElement: {} });
-vi.stubGlobal('navigator', { userAgent: 'test', platform: 'test', maxTouchPoints: 0, storage: { persist: async () => true } });
-vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: nothing }));
-for (const name of ['addEventListener', 'removeEventListener', 'scrollTo']) vi.stubGlobal(name, nothing);
-vi.stubGlobal('window', globalThis);
-
+// Every window has a store of its own, and all share one disk.
 let windows = 0;
 const open = async (): Promise<Store> => {
   const path = `../src/app/store.ts?window=${++windows}`;
@@ -58,8 +49,78 @@ describe('the store', () => {
     expect(accounts.find((a) => a.id === CASH_ID)!.opening).toBe(20_000_000);
     expect(txns).toHaveLength(1);
     // The same file once more brings nothing.
-    expect(await next.bringIn(file, 'abcdef')).toEqual({ added: 0, changed: 0 });
+    expect(await next.bringIn(file, 'abcdef')).toEqual({ added: 0, changed: 0, lost: 0 });
   }, 30_000);
+
+  test('the button for locking locks every window, and one that is left alone only itself', async () => {
+    const other = await open();
+    await other.unlock('abcdef');
+    s.lock();
+    await new Promise((done) => setTimeout(done, 80));
+    expect([s.getState().phase, other.getState().phase]).toEqual(['locked', 'open']);
+    await s.unlock('abcdef');
+    s.lock(true);
+    await soon(() => expect(other.getState()).toMatchObject({ phase: 'locked', records: new Map() }));
+  }, 20_000);
+
+  test('a window that still stands on the first page goes to the lock when another one has begun', async () => {
+    await s.wipe();
+    const [one, other] = [await open(), await open()];
+    await one.start('abcdef', [], 0);
+    await soon(() => expect(other.getState().phase).toBe('locked'));
+    await other.unlock('abcdef');
+    expect(other.getState().phase).toBe('open');
+  }, 20_000);
+
+  test('what is being saved while the app locks is on the disk, and not in the memory any more', async () => {
+    const saving = s.addTxn(lunch(s));
+    s.lock();
+    await saving;
+    expect(s.getState()).toMatchObject({ phase: 'locked', records: new Map() });
+    await s.unlock('abcdef');
+    expect(dataOf(s).txns).toHaveLength(1);
+  });
+
+  test('a choice that cannot be stored is not on the screen either', async () => {
+    const { put } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.put = () => { throw new DOMException('no room', 'QuotaExceededError'); };
+    try {
+      await expect(s.setPrefs({ lockAfter: 15 })).rejects.toThrow();
+      expect(s.getState().prefs.lockAfter).toBe(5);
+      // Straight from a tap there is nobody to catch it.
+      expect(() => s.choose({ lockAfter: 1 })).not.toThrow();
+      // The balances are covered at once all the same: somebody may be looking.
+      s.toggleVeil();
+      expect(s.getState().prefs.veil).toBe(true);
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+  });
+
+  test('a correction that the public version wrote down gets back the number that was typed in, here and from a file', async () => {
+    const [account] = dataOf(s).accounts;
+    const old = await s.addTxn({ kind: 'out', accountId: account!.id, amount: 20_000_000, day: '1499-01-05', time: '19:00', note: GAP_NOTE });
+    // That one stamped it twice in the same moment, and knew nothing of `left`.
+    expect(old.left).toBeUndefined();
+    s.lock();
+    await s.unlock('abcdef');
+    expect(dataOf(s).txns.find((t) => t.id === old.id)).toMatchObject({ left: 80_000_000, amount: 20_000_000 });
+    await s.addTxn({ kind: 'out', accountId: account!.id, amount: 5_000_000, day: '1499-01-04', time: '10:00', categoryId: 'cat-food' });
+    expect(balances(dataOf(s).accounts, dataOf(s).txns).get(account!.id)).toBe(80_000_000);
+  });
+
+  test('a file with something in it that no page could show brings all the rest, and says how much was left out', async () => {
+    await s.addTxn(lunch(s));
+    const { makeFile, openVault } = await import('../src/vault/vault.ts');
+    const { openDb } = await import('../src/vault/db.ts');
+    const db = await openDb();
+    const records = [...s.getState().records.values()];
+    const [good] = dataOf(s).txns;
+    const { day: _day, ...bad } = { ...good!, id: 'bad' };
+    const file = await makeFile(db, await openVault(db, 'abcdef'), [...records, { ...good!, id: 'more' }, bad as Txn]);
+    expect(await s.bringIn(file)).toEqual({ added: 1, changed: 0, lost: 1 });
+    expect(dataOf(s).txns.map((t) => t.id).sort()).toEqual([good!.id, 'more'].sort());
+  });
 
   test('an item that is saved is never refused, also when the last account cannot be remembered', async () => {
     const { put } = IDBObjectStore.prototype;

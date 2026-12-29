@@ -131,6 +131,20 @@ export interface Feed extends Base {
 
 export type Rec = Account | Category | Txn | Feed | Group;
 
+/** Whether something that was read has what every page needs. A single odd one would take the whole page away. */
+export function isWhole(it: unknown): it is Rec {
+  const r = it as Rec | null;
+  if (typeof r !== 'object' || !r || typeof r.id !== 'string' || !Number.isFinite(r.updatedAt)) return false;
+  switch (r.type) {
+    case 'txn': return ['in', 'out', 'move'].includes(r.kind) && Number.isSafeInteger(r.amount) && typeof r.accountId === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.day) && typeof r.time === 'string';
+    case 'account': return typeof r.name === 'string' && Number.isSafeInteger(r.opening) && typeof r.openedAt === 'string';
+    case 'category': return typeof r.name === 'string' && typeof r.limits === 'object' && r.limits !== null;
+    case 'group': return typeof r.name === 'string' && Array.isArray(r.people);
+    case 'feed': return typeof r.accountId === 'string' && typeof r.frame === 'string';
+    default: return false;
+  }
+}
+
 export const CASH_ID = 'acc-cash';
 export const MISC_ID = 'cat-misc';
 /** Things bought to sell again. The money leaves the pocket, but it is not everyday spending and never has a limit. */

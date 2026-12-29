@@ -3,7 +3,7 @@ import { changeIn, isUnnamed, momentIn, sortNewest } from './ledger.ts';
 import { type Account, type Category, type Feed, MISC_ID, type Place, type Shape, type Txn } from './model.ts';
 import type { Rial } from './money.ts';
 import { addDays, type Day, minuteOf, type Moment, monthLen, monthName, sooner, toShamsi } from './shamsi.ts';
-import { isTyped, NO_HOUR, partsOf } from './typed.ts';
+import { hasHour, isTyped, NO_HOUR, partsOf } from './typed.ts';
 
 /*
   Every bank writes its messages in its own way, so nothing here is made for one of them. A message is read as numbers with
@@ -56,6 +56,12 @@ const even = (text: string): string =>
     .replace(/[يىئكأإؤة]/g, (c) => SAME[c]!)
     .replace(/[\u200b\u200d-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, UNSEEN)
     .replace(/[^\S\n]|\u200c/g, ' ');
+
+/**
+ * The same for reading: without strokes that only stretch a word, and with a star for every covered digit. The key of a message is made
+ * without this, because it is stored.
+ */
+const forReading = (text: string): string => even(text).replaceAll('\u0640', UNSEEN).replace(/(?<=\d)[x×•]{2,}(?=\d)/gi, (c) => '*'.repeat(c.length));
 
 const words = (part: string): string => part.replaceAll(UNSEEN, '').replace(/\s+/g, ' ').trim();
 const LETTER = /\p{L}/u;
@@ -121,7 +127,7 @@ function isCode(t: Token, nameless: boolean): boolean {
 
 /** One-time passwords are never looked at any further. A purchase may speak of one too, but then the password itself is not in it. */
 function isSecret(text: string): boolean {
-  const s = even(text).replaceAll(UNSEEN, '');
+  const s = forReading(text).replaceAll(UNSEEN, '');
   const [named, warned] = [SECRET.test(s), WARNS.test(s)];
   const moved = HAS_BALANCE.test(s) || HAS_SIGN.test(s);
   if (!moved && (named || (BARE.test(s) && !STRONG.test(s) && !PLAIN.test(s)))) return true;
@@ -134,22 +140,26 @@ const NOT_INSIDE = '(?<![\\d*./\\-])(?<!\\d[,٬،])';
 /** Not the start of a longer number, such as that of an account. A time may follow. */
 const ENDS = '(?![\\d*])(?![./\\-]\\d+(?!\\d*:))';
 const CLOCK = '(?:[01]?\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?(?![\\d:])';
+/** Not in the middle of another one. The colon of a word may stand right before it. */
+const NO_CLOCK = '(?<!\\d)(?<!\\d:)';
 const BESIDE = '[\\s\\-_،,]{1,3}';
 const MONTHS = Array.from({ length: 12 }, (_, i) => monthName(`1400-${i + 1}`));
 const DAYS = [
   // 1405/10/02, 05/10/02 and 2026/12/23
   new RegExp(`${NOT_INSIDE}(?<all>(?<y>1[34]\\d\\d|20\\d\\d|\\d\\d)([/.\\-])(?<m>\\d\\d?)\\3(?<d>\\d\\d?))${ENDS}`, 'g'),
+  // 02/10/1405 and 23/12/2026
+  new RegExp(`${NOT_INSIDE}(?<all>(?<d>\\d\\d?)([/.\\-])(?<m>\\d\\d?)\\3(?<y>1[34]\\d\\d|20\\d\\d))${ENDS}`, 'g'),
   // 1002-16:25, 051002-16:25 and 14051002-16:25
   new RegExp(`${NOT_INSIDE}(?<all>(?<y>1[34]\\d\\d|\\d\\d)?(?<m>\\d\\d)(?<d>\\d\\d))(?=${BESIDE}${CLOCK})`, 'g'),
   // 14051002 alone on its line
   /(?:^|\n|تاریخ:? ?)[ \u200b]*(?<all>(?<y>1[34]\d\d)(?<m>\d\d)(?<d>\d\d))(?=[ \u200b]*(?:\n|$))/g,
   // 10/02 16:25 and 16:25 10/02
   new RegExp(`${NOT_INSIDE}(?<all>(?<m>\\d\\d?)[/.\\-](?<d>\\d\\d?))(?=${BESIDE}(?:ساعت:? ?)?${CLOCK})`, 'g'),
-  new RegExp(`(?<![\\d:])${CLOCK}${BESIDE}(?<all>(?<m>\\d\\d?)[/.\\-](?<d>\\d\\d?))${ENDS}`, 'g'),
+  new RegExp(`${NO_CLOCK}${CLOCK}${BESIDE}(?<all>(?<m>\\d\\d?)[/.\\-](?<d>\\d\\d?))${ENDS}`, 'g'),
   // 5 دی 1405
   new RegExp(`${NOT_INSIDE}(?<all>(?<d>\\d\\d?) (?<name>${MONTHS.join('|')})(?!\\p{L})(?: ?ماه(?!\\p{L}))?(?:[ ،,]{1,3}(?<y>1[34]\\d\\d|\\d\\d)(?![\\d*:]|[,٬،./\\-]\\d))?)`, 'gu'),
 ];
-const TIME = new RegExp(`(?<![\\d:])${CLOCK}`, 'g');
+const TIME = new RegExp(`${NO_CLOCK}${CLOCK}`, 'g');
 const ACCOUNT_BEFORE = /(?:حساب|کارت|سپرده|شماره|شبا)[^\p{L}\d]{0,4}$/u;
 const NAMED_BEFORE = new RegExp(`(?:${KEYS.source})[^\\p{L}\\d\\n]{0,4}$`, 'u');
 
@@ -188,7 +198,9 @@ function dayOf(date: { y?: string; m: string; d: string }, today: Day): Day | nu
 
 /* ---- Numbers ---- */
 
-const NUMBER = /\d{1,3}(?:[,٬،]\d{3})+(?:[./]\d\d?)?(?![\d*])|IR ?\d\d(?: ?\d{4}){5} ?\d\d|[\d*]{4}(?:[ -][\d*]{4}){3,}|\**\d+(?:[*.\-/٫]+\d+)*/gi;
+/** "2 million and 500 thousand" is one number. The last part has its scale behind it, like every other number. */
+const IN_PARTS = /(\d+) ?(میلیارد|میلیون) و ?/g;
+const NUMBER = /(?<!\d)(?:\d+ ?(?:میلیارد|میلیون) و ?){1,2}\d+(?= ?(?:میلیون|هزار))|\d{1,3}(?:[,٬،]\d{3})+(?:[./]\d\d?)?(?![\d*])|IR ?\d\d(?: ?\d{4}){5} ?\d\d|[\d*]{4}(?:[ -][\d*]{4}){3,}|\**\d+(?:[*.\-/٫]+\d+)*/gi;
 const SCALE: Record<string, number> = { هزار: 1e3, میلیون: 1e6, میلیارد: 1e9 };
 const UNIT = /^[ \u200b]*[+\-−–]?[ \u200b]*(?:(هزار|میلیون|میلیارد)[ \u200b]*)?(ریال|﷼|تومان|تومن)?/;
 /** Groups of three that are cut with something else than a comma. The number of an account can look the same. */
@@ -239,6 +251,8 @@ function brandOf(line: string): string | null {
 const MOST = 99_999_999_999_990;
 
 function worthOf(raw: string, scale: number): number | null {
+  const parts = [...raw.matchAll(IN_PARTS)];
+  if (parts.length) return parts.reduce((sum, [, much, by]) => sum + Number(much) * SCALE[by!]!, Number(/\d+$/.exec(raw)![0]) * scale);
   if (/[,٬،]/.test(raw)) {
     const worth = Number(raw.replace(/[./]\d\d?$/, '').replace(/\D/g, '')) * scale;
     return worth <= MOST ? worth : null;
@@ -261,7 +275,7 @@ const LONGEST_BEFORE = 24;
 const LONGEST_AFTER = 16;
 
 function parse(text: string): Parsed {
-  const s = even(text);
+  const s = forReading(text);
   let rest = s;
   const cut: { from: number; to: number }[] = [];
   const take = (from: number, to: number): void => {
@@ -442,6 +456,10 @@ function find(place: Place | null | undefined, tokens: readonly Token[], not: re
   return best[Math.min(place.nth ?? 0, best.length - 1)];
 }
 
+/** Such words before a number say that it is something beside the amount. */
+const ASIDE = new RegExp(`${OTHER}|${alone('تعداد|سقف|تخفیف|مالیات')}|کارمزد`, 'u');
+const isAside = ({ before }: Place): boolean => ASIDE.test(/[^\n#]*$/.exec(before)![0]);
+
 /** The word that tells the direction. Those next to the amount count more than those further away. */
 function tellingWord({ flat }: Parsed, t: Token | undefined): { word: string; way: Way } | null {
   for (const re of [STRONG, PLAIN]) {
@@ -453,14 +471,25 @@ function tellingWord({ flat }: Parsed, t: Token | undefined): { word: string; wa
   return null;
 }
 
+/** What was learned about the direction. "Somebody sent" says something else than "you sent" and "was sent": the same word with another ending. */
+const learnedWay = (p: Parsed, shape: Shape | undefined): Shape['ways'][number] | undefined => shape?.ways
+  .filter((w) => w.words && new RegExp(`(?<!\\p{L})${w.words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!(?:م|ی|یم|ید|ند|ه)(?!\\p{L}))`, 'u').test(p.flat))
+  .sort((a, b) => b.words.length - a.words.length)[0];
+
 function wayOf(p: Parsed, t: Token | undefined, left: boolean, shape?: Shape): Way | null {
   if (FAILED.test(p.flat)) return null;
   if (t?.sign) return t.sign === '+' ? 'in' : 'out';
-  const told = shape?.ways.filter((w) => w.words && p.flat.includes(w.words)).sort((a, b) => b.words.length - a.words.length)[0];
+  const told = learnedWay(p, shape);
   // "To your account" beside the amount says more than a learned "transfer to".
   const strong = STRONG.exec(t?.label ?? '') ?? STRONG.exec(t?.tail ?? '');
   if (told && told.words.length >= (strong?.[0].length ?? 0)) return told.way;
   return left || !LATER.test(p.flat) ? tellingWord(p, t)?.way ?? null : null;
+}
+
+/** Whether the direction is only guessed: from a word like "purchase", which also stands in a message about one that was taken back. */
+function isGuessed(p: Parsed, t: Token | undefined, shape: Shape | undefined): boolean {
+  const word = tellingWord(p, t)?.word;
+  return !t?.sign && !learnedWay(p, shape) && word !== undefined && !STRONG.test(word);
 }
 
 /** Reads one message. With a shape, what the user has shown goes before every guess. */
@@ -469,7 +498,7 @@ export const read = (text: string, today: Day, shape?: Shape): Reading => (isSec
 function judge(p: Parsed, today: Day, shape: Shape | undefined): Reading {
   const but = (...taken: (Token | undefined)[]): Token[] => p.tokens.filter((t) => !taken.includes(t));
 
-  const shownAmount = find(shape?.amount, p.tokens.filter((t) => t.could), ['balance']);
+  const shownAmount = find(shape?.amount, p.tokens.filter((t) => t.could && (!shape || isAside(shape.amount) || !isAside(t.place))), ['balance']);
   const shownBalance = find(shape?.balance, but(shownAmount).filter((t) => t.could !== null), ['amount', 'mark']);
   const shownMark = find(shape?.mark, but(shownAmount, shownBalance), ['amount', 'balance']);
 
@@ -525,7 +554,7 @@ function verbOf(sentence: string): string | null {
 
 /** The words that tell the direction of this message, for a sender whose words are not known yet. Never the name of a person. */
 function phraseOf(text: string, { brand }: Parsed, t: Token): string | null {
-  const s = even(text);
+  const s = forReading(text);
   const labelled = t.label.endsWith(':') || !LETTER.test(bare(t.tail));
   // Above a number stands a title. Behind it only a verb counts, and other numbers may come before that: "5,000 of 90,000 rial was moved".
   const [tail, ...after] = s.slice(t.to).split(/[\d\n.؛!؟]+/).map((part) => verbOf(bare(part)));
@@ -594,7 +623,7 @@ export function hintOf(text: string): Hint | null {
   const p = parse(text);
   const amount = guessAmount(p.tokens.filter((t) => !isCode(t, true)));
   if (!amount) return null;
-  const s = even(text);
+  const s = forReading(text);
   /** A place in the one spelling is the same place in the text as it was written. Nothing of the password is ever part of a name. */
   const nameAt = ([from, to]: readonly [number, number]): string => nameOf(text.slice(from, from + (NAME_ENDS.exec(s.slice(from, to))?.index ?? to - from)));
   const inWords = (re: RegExp): readonly [number, number] | undefined => new RegExp(re.source, 'du').exec(s)?.indices!.groups!.shop;
@@ -626,7 +655,22 @@ export function usualOf(shop: string, txns: readonly Txn[], categories: readonly
 
 /* ---- Many messages ---- */
 
-const piecesOf = (text: string): string[] => text.split(/#{3,}/).map((m) => m.trim()).filter(Boolean);
+/** Two messages that were copied one after the other. Each begins with the same name and tells what is left; else it is only one. */
+function apartIn(message: string): string[] {
+  const lines = message.split('\n');
+  const nameIn = (line: string): string => words(forReading(line));
+  const name = nameIn(lines[0]!);
+  if (!LETTER.test(name) || /\d/.test(name)) return [message];
+  const parts: string[][] = [];
+  for (const line of lines) {
+    if (nameIn(line) === name) parts.push([]);
+    parts.at(-1)!.push(line);
+  }
+  const all = parts.map((p) => p.join('\n').trim());
+  return all.every((m) => HAS_BALANCE.test(forReading(m).replaceAll(UNSEEN, ''))) ? all : [message];
+}
+
+const piecesOf = (text: string): string[] => text.split(/#{3,}/).map((m) => m.trim()).filter(Boolean).flatMap(apartIn);
 
 /** Cuts a text into its messages. One-time passwords are left out here, and only counted. */
 export function split(text: string): { messages: string[]; secrets: number } {
@@ -720,17 +764,55 @@ const SOON = 3;
 /** Whether a number stands in a text, with or without its groups. */
 const mentions = (text: string, n: number): boolean => new RegExp(`(?<!\\d)${n}(?!\\d)`).test(even(text).replace(/(?<=\d)[,٬،](?=\d{3})/g, ''));
 
+/**
+ * Turns those round whose words are only a guess, when what is left is right to the last rial if the money went the other way: a purchase
+ * that was taken back, or interest that was paid to the user. It takes a balance before it, and nothing else in the same minute.
+ */
+function turned(fresh: readonly Found[], guessed: ReadonlySet<Found>, txns: Iterable<Txn>): Found[] {
+  interface Told { at: string; left: Rial; of: Found | null }
+  const told = new Map<string, Told[]>();
+  const put = (id: string, one: Told): void => void (told.get(id)?.push(one) ?? told.set(id, [one]));
+  for (const t of txns) {
+    if (!t.sms?.length) continue;
+    if (t.left !== undefined) put(t.accountId, { at: momentIn(t, t.accountId), left: t.left, of: null });
+    if (t.toId && t.toLeft !== undefined) put(t.toId, { at: momentIn(t, t.toId), left: t.toLeft, of: null });
+  }
+  for (const f of fresh) {
+    const { balance, day, time } = f.reading;
+    if (balance !== null && day && time) put(f.feed.accountId, { at: `${day} ${time}`, left: balance, of: f });
+  }
+  const other = new Set<Found>();
+  for (const list of told.values()) {
+    list.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).forEach(({ at, left, of }, i) => {
+      const last = list[i - 1];
+      if (!of || !last || last.at === at || list[i + 1]?.at === at) return;
+      const { way, amount } = of.reading;
+      if (last.left + (way === 'in' ? -amount! : amount!) === left) other.add(of);
+    });
+  }
+  return fresh.map((f) => (guessed.has(f) && other.has(f) ? { ...f, reading: { ...f.reading, way: f.reading.way === 'in' ? 'out' : 'in', fee: false } } : f));
+}
+
+/**
+ * A bank also writes about offers, and about what will be. Without an hour, a balance, a sign or the number of the account, only a message
+ * like the one that the user has shown is believed.
+ */
+const hasHappened = (r: Reading, p: Parsed, feed: Feed): boolean =>
+  r.time !== null || r.balance !== null || Boolean(p.tokens[r.at.amount!]?.sign) || r.frame === feed.frame || Boolean(feed.mark && r.mark);
+
 /** Sorts what was pasted or read from a file. `txns` holds deleted items too: what the user threw away does not come back. */
 export function sortOut(text: string, { feeds, txns, skipped, today }: {
   feeds: readonly Feed[]; txns: Iterable<Txn>; skipped: ReadonlySet<string>; today: Day;
 }): Sorted {
   const known = new Set<string>();
-  for (const t of txns) {
+  const items = [...txns];
+  for (const t of items) {
     for (const key of t.sms ?? []) known.add(key);
     // One that was put away because another item took its message has none. It is known there.
     if (t.id.startsWith('sms-') && !(t.deleted && !t.sms)) known.add(t.id.slice(4));
   }
   const result: Sorted = { fresh: [], unknown: [], skipped: [], old: 0, secrets: 0, other: 0 };
+  const guessed = new Set<Found>();
   /** What the last passwords were for, and how many messages have come since. */
   let hints: (Hint & { since: number })[] = [];
   const shopOf = (message: string, reading?: Reading): string | undefined => {
@@ -776,10 +858,13 @@ export function sortOut(text: string, { feeds, txns, skipped, today }: {
     // Money that moved twice leaves two balances. The same one again is the same message, delivered twice.
     if (time > 1 && reading.balance !== null) result.old++;
     else if (reading.amount === null && reading.balance === null) result.other++;
-    else if (sender && reading.amount !== null && reading.way) result.fresh.push({ ...one, feed: sender.feed });
-    else result.unknown.push(one);
+    else if (sender && reading.amount !== null && reading.way && hasHappened(reading, parsed, sender.feed)) {
+      const found: Found = { ...one, feed: sender.feed };
+      result.fresh.push(found);
+      if (isGuessed(parsed, parsed.tokens[reading.at.amount!], sender.feed.shape)) guessed.add(found);
+    } else result.unknown.push(one);
   }
-  return result;
+  return guessed.size ? { ...result, fresh: turned(result.fresh, guessed, items) } : result;
 }
 
 /* ---- What the bank says is left ---- */
@@ -802,7 +887,7 @@ const near = (a: Moment, b: Moment): boolean => a.day === b.day || apart(a, b) <
 const TOGETHER = 30;
 
 /** The id of a fee that no message told, with the key of the message it belongs to. */
-const HIDDEN = /^sms-(.+)-fee$/;
+export const HIDDEN = /^sms-(.+)-fee$/;
 
 /** What the messages of an account have written down: their items, and the fees that were found for these. */
 export function cameFrom(accountId: string, txns: readonly Txn[]): Txn[] {
@@ -978,16 +1063,28 @@ const momentOf = ({ day, time }: Reading, next: Moment): Moment =>
   day ? { day, time: time ?? (day === next.day ? next.time : NO_HOUR) }
     : { day: time && time > next.time ? addDays(next.day, -1) : next.day, time: time ?? next.time };
 
-/** When a message without an hour happened, if it says what was left: that tells on which side of a balance it was that is known. */
+/** One minute later on the same day. */
+function later({ day, time }: Moment): Moment {
+  const minute = Math.min(minuteOf({ day, time }) - minuteOf({ day, time: '00:00' }) + 1, 1_439);
+  return { day, time: `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}` };
+}
+
+/**
+ * When a message without an hour happened: when it was written down by hand, or, if it says what was left, on that side of a balance that is
+ * known.
+ */
 function besideKnown({ way, amount, balance, day, time }: Reading, id: string, txns: readonly Txn[], accounts: readonly Account[]): Moment | null {
   if (time || !day || !way || !amount || balance === null) return null;
   const by = way === 'in' ? amount : -amount;
+  const own = txns.find((t) => t.day === day && hasHour(t) && t.amount === amount && !t.deleted && !t.sms?.length && !isTyped(t)
+    && (t.kind === 'move' ? (way === 'in' ? t.toId : t.accountId) === id : t.kind === way && t.accountId === id));
+  if (own) return { day, time: own.time };
   const account = accounts.find((a) => a.id === id && a.openedAt.startsWith(day));
   const opened = account && { day, time: account.openedAt.slice(11) };
   if (opened && account.opening + by === balance) return opened;
   if (opened && account.opening === balance) return sooner(opened, '');
   const typed = txns.find((t) => t.accountId === id && t.day === day && isTyped(t) && (t.left === balance || t.left! + by === balance));
-  return typed ? { day, time: typed.time } : null;
+  return !typed ? null : typed.left === balance || !hasHour(typed) ? { day, time: typed.time } : later(typed);
 }
 
 /** What a new account begins with: what was in it right before its first message. Null when that does not tell what is left. */
@@ -1010,10 +1107,16 @@ function halvesOf(fresh: readonly Found[], at: Moment, txns: readonly Txn[], acc
   return halves.reverse().sort((a, b) => minuteOf(a) - minuteOf(b));
 }
 
-/** Whether a side of a move has its message. A single one is that of the side the money left, unless only the other side knows what is left. */
+/** When one of several messages happened, by what stands around it. */
+export function whenWas(key: string, fresh: readonly Found[], at: Moment): Moment | undefined {
+  const found = halvesOf(fresh, at, [], []).find((h) => h.key === key);
+  return found && { day: found.day, time: found.time };
+}
+
+/** Whether a side of a move has its message. A single one is that of the side the money left, unless only the other side has told something. */
 function hasSide(t: Txn, side: Way): boolean {
   const count = t.sms?.length ?? 0;
-  const arrived = t.left === undefined && t.toLeft !== undefined;
+  const arrived = t.left === undefined && (t.toLeft !== undefined || t.toAt !== undefined);
   return count > 1 || (count === 1 && (side === 'in') === arrived);
 }
 
@@ -1165,7 +1268,7 @@ export function entriesOf(
   return { add: add.sort((a, b) => minuteOf(a) - minuteOf(b)), change: [...changes.values()] };
 }
 
-/* ---- Two devices ---- */
+/* ---- What the user says about it ---- */
 
 /** What the messages of an item told, once for each side that has one. */
 function halvesIn(t: Txn): Half[] {
@@ -1180,6 +1283,54 @@ function halvesIn(t: Txn): Half[] {
     };
   });
 }
+
+type Said = Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'day' | 'time'>;
+
+/**
+ * What becomes of the messages of an item when the user says that it was something else. One message stays with its item. Of the two of a
+ * move only those stay that still say the same, and what the other one told is something by itself again: at the bank it did happen. What
+ * the bank said was left holds only for that account at that moment.
+ */
+export function retold(was: Txn, now: Said): { patch: Partial<Txn>; add: NewTxn[] } {
+  const isSame = (['kind', 'accountId', 'toId', 'day', 'time'] as const).every((key) => was[key] === now[key]);
+  if (isSame && (was.sms?.length || !isTyped(was) || was.amount === now.amount)) return { patch: {}, add: [] };
+  const halves = halvesIn(was);
+  const own = halves.filter((h) => (now.kind === 'move' ? (h.kind === 'in' ? now.toId : now.accountId) === h.accountId : h.kind === now.kind && h.accountId === now.accountId));
+  const rest = halves.length > 1 ? halves.filter((h) => !own.includes(h)) : [];
+  const [first] = own;
+  const sameTime = was.day === now.day && was.time === now.time;
+  const alone = first && own.length === 1 && sameTime ? first : undefined;
+  const arrived = now.kind === 'move' && alone?.kind === 'in';
+  return {
+    patch: {
+      left: sameTime && !arrived ? (alone ?? (own.length ? was : undefined))?.left : undefined,
+      toLeft: arrived ? alone.left : own.length > 1 && sameTime ? was.toLeft : undefined,
+      toAt: arrived ? `${alone.day} ${alone.time}` : own.length > 1 && sameTime ? was.toAt : undefined,
+      ...(alone ? { day: alone.day, time: alone.time } : {}),
+      ...(rest.length ? {
+        sms: own.length ? own.map((h) => h.key) : undefined,
+        // Together with its fee, which only a move has.
+        ...(alone && now.kind !== 'move' && now.amount === was.amount ? { amount: alone.amount } : {}),
+      } : {}),
+    } as Partial<Txn>,
+    add: rest.map((h) => filled({
+      id: `sms-${h.key}${was.id === `sms-${h.key}` ? '-own' : ''}`, kind: h.kind, accountId: h.accountId, amount: h.amount, day: h.day, time: h.time, left: h.left, sms: [h.key],
+    })),
+  };
+}
+
+/**
+ * What was read as a thing by itself, and is the other side of what the user calls a move. Whatever has a name stays: that is something
+ * else. The move takes the messages of those that go.
+ */
+export function otherSide(move: Txn, txns: readonly Txn[]): { patch: Partial<Txn>; go: Txn[] } {
+  const halves = txns.filter((t) => t.id !== move.id && !t.deleted && t.sms?.length === 1 && isUnnamed(t)).flatMap((from) => halvesIn(from).map((h) => ({ ...h, from })));
+  const { changes, giveOut } = handOut([move], () => ({}));
+  const left = new Set(giveOut(halves, (h) => [h]));
+  return { patch: changes.get(move.id)?.[1] ?? {}, go: halves.filter((h) => !left.has(h)).map((h) => h.from) };
+}
+
+/* ---- Two devices ---- */
 
 const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /** Something written by hand keeps its place before what only a message has made. */
@@ -1205,7 +1356,10 @@ export interface Same { stay: [Txn, Partial<Txn>][]; go: Txn[] }
 function sortTwins(items: readonly Txn[]): { stay: [Txn, Partial<Txn>][]; go: Txn[] } {
   const used = new Set<string>();
   const [whole, partly]: [Txn[], Txn[]] = [[], []];
-  for (const t of [...items].sort(tellsMore)) {
+  /** A move that has the messages of both sides says more than one that has the message of one, unless somebody has called that something else. */
+  const isWhole = (t: Txn): boolean => t.kind === 'move' && t.sms!.length > 1
+    && items.every((o) => o === t || isUnnamed(o) || (o.kind === 'move' && o.accountId === t.accountId && o.toId === t.toId && o.amount === t.amount));
+  for (const t of [...items].sort((a, b) => Number(isWhole(b)) - Number(isWhole(a)) || tellsMore(a, b))) {
     const free = t.sms!.every((key) => !used.has(key));
     (free ? whole : partly).push(t);
     if (free) for (const key of t.sms!) used.add(key);
@@ -1259,4 +1413,33 @@ export function sameThings(txns: readonly Txn[], strangers: (byHand: Txn, told: 
     const { stay, go } = sortTwins([...group].map((id) => now.get(id)!));
     return { stay: stay.map(([t, patch]) => [before.get(t.id)!, patch]), go: go.map((t) => before.get(t.id)!) };
   });
+}
+
+/**
+ * What changes when the messages of one account turn out to be those of another one. What somebody has written there by hand takes the
+ * message that tells the same: these two were never side by side.
+ */
+export function movedTo(from: string, to: string, txns: readonly Txn[]): [Txn, Partial<Txn>][] {
+  // Also what was thrown away: at the bank it still moved the money. A move between these two already has the other one on its other side.
+  const moved = new Map<string, Partial<Txn>>(cameFrom(from, txns.filter((t) => t.kind !== 'move' || (t.accountId !== to && t.toId !== to)))
+    // Whatever was before the start of the one is not before that of the other.
+    .map((t) => [t.id, t.toId === from ? { toId: to } : { accountId: to, ...(t.early ? { early: undefined } : {}) }]));
+  const all = new Map(moved);
+  const add = (t: Txn, patch: Partial<Txn>): void => void all.set(t.id, { ...all.get(t.id), ...patch });
+  for (const { stay, go } of sameThings(txns.map((t) => ({ ...t, ...moved.get(t.id) }) as Txn), (byHand, told) => moved.has(told.id) && !moved.has(byHand.id))) {
+    for (const [t, patch] of stay) add(t, patch);
+    for (const t of go) add(t, { deleted: true, sms: undefined });
+  }
+  return txns.flatMap((t): [Txn, Partial<Txn>][] => (all.has(t.id) ? [[t, all.get(t.id)!]] : []));
+}
+
+/**
+ * Names for a new account and its messages, made from what stands in the first of them, so that two devices that meet the same bank
+ * give it the same ones. They lie on the disk in the clear, so they are so short that thousands of numbers would lead to each.
+ */
+export function idsFor({ brand, mark, frame }: Pick<Reading, 'brand' | 'mark' | 'frame'>): { account: string; feed: string } | null {
+  if (brand === null && mark === null) return null;
+  const short = (text: string): string => keyOf(text).slice(-4);
+  const own = short(`${brand ?? ''}|${mark ?? ''}`);
+  return { account: `acc-${own}`, feed: `feed-${own}-${short(frame)}` };
 }

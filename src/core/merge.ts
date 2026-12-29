@@ -1,5 +1,5 @@
 import { CASH_ID, DEFAULT_CATEGORIES, type Past, type Person, type Rec, type Txn } from './model.ts';
-import { sameThings } from './sms.ts';
+import { HIDDEN, sameThings } from './sms.ts';
 import { settled } from './typed.ts';
 
 const KEEP = 5;
@@ -84,6 +84,29 @@ function join(a: Rec, b: Rec): Rec {
 
 type Records = Map<string, Rec>;
 
+/**
+ * The messages of a bank were moved to another account on one device, while the other one went on writing them into the old one. They go
+ * along, unless the device that moved the sender knows them there, or another sender still tells about that account.
+ */
+function follow(records: Records, mine: readonly Rec[], theirs: readonly Rec[]): void {
+  const [own, other] = [mine, theirs].map((list) => new Map(list.map((r) => [r.id, r]))) as [Records, Records];
+  const all = [...records.values()];
+  for (const feed of all) {
+    const [a, b] = [own.get(feed.id), other.get(feed.id)];
+    if (feed.type !== 'feed' || a?.type !== 'feed' || b?.type !== 'feed' || a.accountId === b.accountId) continue;
+    const to = feed.accountId;
+    const [from, knows] = a.accountId === to ? [b.accountId, own] : [a.accountId, other];
+    if (all.some((f) => f.type === 'feed' && !f.deleted && f.accountId === from)) continue;
+    for (const t of [...records.values()]) {
+      if (t.type !== 'txn' || !(t.sms?.length || HIDDEN.test(t.id))) continue;
+      const there = knows.get(t.id);
+      if (there?.type === 'txn' && there.accountId !== to && there.toId !== to) continue;
+      const patch = t.accountId === from && t.toId !== to ? { accountId: to } : t.toId === from && t.accountId !== to ? { toId: to } : null;
+      if (patch) records.set(t.id, touch(t, patch, feed.by, t.updatedAt + 1));
+    }
+  }
+}
+
 /** What a device knew before: its items, and what it made of which message. */
 function knownTo(list: readonly Rec[]): { has: (t: Txn) => boolean; hasSeen: (told: Txn) => boolean } {
   const ids = new Set(list.map((r) => r.id));
@@ -144,6 +167,7 @@ export function merge(mine: readonly Rec[], theirs: readonly Rec[]): Merged {
     const known = own.get(r.id);
     records.set(r.id, known ? join(known, r) : r);
   }
+  follow(records, mine, theirs);
   unite(records, mine, theirs);
   bringBack(records);
   for (const t of settle(records.values())) records.set(t.id, t);

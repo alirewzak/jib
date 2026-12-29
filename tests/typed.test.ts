@@ -137,6 +137,15 @@ describe('in the minutes around it', () => {
     const back = save([typed()], at('18:55', { left: 78 * M }), at('18:57', { kind: 'in', source: 'refund', left: 80 * M }));
     expect([now(back), rest(back)]).toEqual([80, -20]);
   });
+  test('something that was written down before it stays before it when its message is a little ahead', () => {
+    const buy = txn({ day: DAY, time: '18:55', amount: 2 * M, categoryId: 'cat-food' });
+    const c = typed();
+    const told = (time: string, extra: Partial<Txn> = {}) => save([touch(buy, { sms: ['x'], time, ...extra }, 'a'), c]);
+    expect([now(told('19:03')), rest(told('19:03'))]).toEqual([80, -18]);
+    // Later than any clock is wrong, or when the bank itself says that it came after.
+    expect(now(told('19:20'))).toBe(78);
+    expect(now(told('19:03', { left: 78 * M }))).toBe(78);
+  });
   test('both in one minute', () => {
     const txns = save([typed()], at('19:00', { left: 80 * M }), told('next', { day: DAY, time: '19:00', amount: 3 * M, left: 77 * M }));
     expect([now(txns), rest(txns)]).toEqual([77, -18]);
@@ -203,6 +212,28 @@ describe('messages that are read after a number was typed in', () => {
     expect([now(txns), rest(txns), live(txns).find((t) => t.id === 'sms-a-fee')?.amount]).toEqual([88.9928, null, 7_200]);
     const after = take([typed()], got('a', 10 * M, '1405-10-06', '12:00', 69_992_800));
     expect([now(after), live(after).find((t) => t.id === 'sms-a-fee')?.amount]).toEqual([69.9928, 7_200]);
+  });
+});
+
+describe('messages that tell their day but no hour', () => {
+  const feed = { id: 'f', updatedAt: 1, by: 'a', type: 'feed' as const, accountId: 'one', frame: '' };
+  const got = (key: string, amount: number, left: number): Found => ({ key, text: key, feed, reading: { ...read('', DAY), way: 'out', amount, day: DAY, time: null, balance: left } });
+  const take = (txns: Txn[], ...found: Found[]): Txn[] => {
+    const { add, change } = entriesOf(found, txns, { day: '1405-10-08', time: '10:00' });
+    return save(txns, ...add.map((t) => txn(t)), ...change.map(([t, patch]) => touch(t, patch, 'a')));
+  };
+  test('on the day a number was typed in: those before it are in it, and only those after it count on top', () => {
+    const txns = take([typed()], got('a', 5 * M, 85 * M), got('b', 5 * M, 80 * M), got('c', 2 * M, 78 * M));
+    expect([now(txns), rest(txns)]).toEqual([78, -10]);
+    const many = take([typed()], got('a', 5 * M, 85 * M), got('b', 5 * M, 80 * M), got('c', 2 * M, 78 * M), got('d', 3 * M, 75 * M));
+    expect([now(many), rest(many)]).toEqual([75, -10]);
+    const late = take([typed({ time: '23:59' })], got('a', 5 * M, 85 * M), got('b', 5 * M, 80 * M));
+    expect([now(late), rest(late)]).toEqual([80, -10]);
+  });
+  test('something written down by hand on that day tells when its message came, and so the bank and the app still agree', () => {
+    const txns = take([txn({ day: DAY, time: '12:00', amount: 5 * M, categoryId: 'cat-food' })], got('a', 3 * M, 97 * M), got('b', 5 * M, 92 * M));
+    expect(now(txns)).toBe(92);
+    expect(toldOf(one, txns)).toMatchObject({ bank: 92 * M, book: 92 * M });
   });
 });
 

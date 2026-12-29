@@ -15,7 +15,7 @@ import { BrokenApp, BrokenPage, BrokenSheet, Net } from './net.tsx';
 import { NoteSheet } from './note.tsx';
 import { forgetNotes, readNotes } from './notes.ts';
 import { NewVersion, Patch } from './parts.tsx';
-import { Settings } from './settings.tsx';
+import { Settings, SettingsSheet } from './settings.tsx';
 import { FeedSheet, JoinedSheet, SmsSheet } from './sms.tsx';
 import { Spending } from './spending.tsx';
 import { boot, leaveSample, useStore, watch } from './store.ts';
@@ -35,6 +35,7 @@ function sheetOf(s: SheetState): React.JSX.Element {
     case 'feed': return <FeedSheet id={s.id} />;
     case 'guide': return <GuideSheet of={s.word} />;
     case 'group': return <GroupSheet id={s.id} cost={s.cost} />;
+    case 'pass': case 'face': case 'wipe': case 'file': return <SettingsSheet of={s} />;
     case 'cost': return <CostSheet group={s.group} id={s.id} draft={s.draft} naming={s.naming} />;
   }
 }

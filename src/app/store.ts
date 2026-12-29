@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import type { Account, Category, Feed, Group, Rec, Txn } from '../core/model.ts';
-import { CASH_ID, DEFAULT_CATEGORIES, ME } from '../core/model.ts';
+import { CASH_ID, DEFAULT_CATEGORIES, isWhole, ME } from '../core/model.ts';
 import { merge, settle, touch } from '../core/merge.ts';
 import type { Rial } from '../core/money.ts';
 import { type Day, type Moment, now } from '../core/shamsi.ts';
 import type { NewTxn } from '../core/sms.ts';
-import { GAP_NOTE, isTyped, leftAfter } from '../core/typed.ts';
+import { GAP_NOTE, isTyped, leftAfter, remembered } from '../core/typed.ts';
 import { clearAll, type Disk, openDb, patchLocal, readLocal, readOne } from '../vault/db.ts';
 import { addFace, hasFace, openWithFace, removeFace } from '../vault/face.ts';
 import {
@@ -122,18 +122,30 @@ function withAll(records: ReadonlyMap<string, Rec>, more: readonly Rec[]): Map<s
   return all;
 }
 
+const FULL = 'ذخیره نشد. جای خالیِ دستگاه را نگاه کن و دوباره بزن.';
+
+/** Records with what the first version of the app did not write down yet. */
+function completed(records: readonly Rec[]): { records: Rec[]; more: Txn[] } {
+  const more = remembered(records.filter((r) => r.type === 'account'), records.filter((r) => r.type === 'txn'));
+  const now = new Map<string, Rec>(more.map((t) => [t.id, t]));
+  return { records: records.map((r) => now.get(r.id) ?? r), more };
+}
+
 /** How many times this window has written something. */
 let written = 0;
 
 async function load(): Promise<void> {
   const [own, before] = [vault, written];
   if (!own) return;
-  const { records, broken } = await loadRecords(db, own);
+  const { records: read, broken } = await loadRecords(db, own);
   // Locked in the meantime: nothing may appear on the screen any more.
   if (vault !== own) return;
   // This window has written in the meantime, and what was read does not know of it.
   if (written !== before) return load();
+  const { records, more } = completed(read);
   set({ records: withAll(new Map(), records), broken, phase: 'open' });
+  // Later on fewer of the earlier versions may be there. When it cannot be written now, the next time will do.
+  if (more.length) await saveRecords(db, own, more).catch(() => {});
 }
 
 export async function boot(): Promise<void> {
@@ -156,14 +168,17 @@ async function save(changed: Rec[]): Promise<void> {
   const ids = new Set([...changed.map((r) => r.id), ...[...all.values()].filter((r) => r !== state.records.get(r.id)).map((r) => r.id)]);
   const records = [...ids].map((id) => all.get(id)!);
   if (!state.sample) {
-    if (!vault) throw new Error('locked');
+    const own = vault;
+    if (!own) throw new Error('locked');
     try {
-      await saveRecords(db, vault, records);
+      await saveRecords(db, own, records);
     } catch (e) {
-      say('ذخیره نشد. جای خالیِ دستگاه را نگاه کن و دوباره بزن.', { warn: true });
+      say(FULL, { warn: true });
       throw e;
     }
     channel.postMessage('changed');
+    // It is on the disk. Locked in the meantime, nothing of it may stay in the memory.
+    if (vault !== own) return;
   }
   written++;
   set({ records: withAll(state.records, records) });
@@ -171,11 +186,15 @@ async function save(changed: Rec[]): Promise<void> {
 
 const stamp = (): { id: string; updatedAt: number; by: string } => ({ id: newId(), updatedAt: Date.now(), by: device() });
 
-export async function addTxn(t: Omit<Txn, 'type' | 'id' | 'updatedAt' | 'by' | 'createdAt'>): Promise<Txn> {
+/** A record as it is by now, changed. */
+const changed = <R extends Rec>([record, patch]: readonly [R, Partial<R>]): R => touch((state.records.get(record.id) as R | undefined) ?? record, patch, device());
+
+/** Writes down something new. What has to change `along` with it is saved together with it. */
+export async function addTxn(t: Omit<Txn, 'type' | 'id' | 'updatedAt' | 'by' | 'createdAt'>, along: readonly [Txn, Partial<Txn>][] = []): Promise<Txn> {
   const record: Txn = { ...t, ...stamp(), type: 'txn', createdAt: Date.now() };
-  await save([record]);
+  await save([record, ...along.map(changed)]);
   // It is written down already. When this is not, only the next guess is a worse one.
-  if (t.accountId && t.accountId !== state.prefs.lastAccount) await setPrefs({ lastAccount: t.accountId }).catch(() => {});
+  if (t.accountId && t.accountId !== state.prefs.lastAccount) await setPrefs({ lastAccount: t.accountId }, true).catch(() => {});
   return record;
 }
 
@@ -191,12 +210,12 @@ export const addAccount = (name: string, opening: Rial): Promise<void> => save([
 export const newFeed = (f: Omit<Feed, 'type' | 'id' | 'updatedAt' | 'by'>, old?: Feed): Feed => (old ? touch(old, f, device()) : { ...f, ...stamp(), type: 'feed' });
 
 /** What came out of some bank messages, and what was made for them, saved together or not at all. */
-export async function recordSms(added: readonly NewTxn[], changed: readonly [Txn, Partial<Txn>][], made: readonly Rec[] = []): Promise<void> {
+export async function recordSms(added: readonly NewTxn[], along: readonly [Txn, Partial<Txn>][], made: readonly Rec[] = []): Promise<void> {
   const at = Date.now();
   await save([
     ...made,
     ...added.map((t, i): Txn => ({ ...t, type: 'txn', updatedAt: at, by: device(), createdAt: at + i })),
-    ...changed.map(([t, patch]) => touch(t, patch, device())),
+    ...along.map(changed),
   ]);
 }
 
@@ -211,12 +230,19 @@ export async function addGroup(g: Pick<Group, 'name' | 'icon' | 'people'>): Prom
   return record;
 }
 
+/** The way back from some changes: every field that they touch, as it was. */
+export const asBefore = <R extends Rec>(changes: readonly (readonly [R, Partial<R>])[]): [R, Partial<R>][] =>
+  changes.map(([r, patch]) => [r, Object.fromEntries(Object.keys(patch).map((key) => [key, r[key as keyof R]])) as Partial<R>]);
+
 /** Changes one or more records together. */
 export async function change<R extends Rec>(...changes: [record: R, patch: Partial<R>][]): Promise<void> {
-  await save(changes.map(([record, patch]) => touch((state.records.get(record.id) as R | undefined) ?? record, patch, device())));
+  await save(changes.map(changed));
 }
 
-/** Changes an account, together with what makes it agree with what is really in it: so much more or less was there, each at its moment. */
+/**
+ * Changes an account, together with what makes it agree with what is really in it: so much more or less was there, each at its moment. Where
+ * nothing was missing, only the number is kept: the user has said that it is right.
+ */
 export async function correctAccount(account: Account, patch: Partial<Account>, gaps: readonly { by: Rial; at: Moment }[]): Promise<void> {
   const old = (state.records.get(account.id) as Account | undefined) ?? account;
   const next = touch(old, patch, device());
@@ -231,20 +257,34 @@ export async function correctAccount(account: Account, patch: Partial<Account>, 
     const typed = [...known, ...made].filter((t) => t.accountId === next.id && isTyped(t));
     const [day, time] = [`${at.day} ${at.time}`, next.openedAt, ...typed.map((t) => `${t.day} ${t.time}`)].sort().at(-1)!.split(' ') as [Day, string];
     const createdAt = Math.max(Date.now(), ...typed.map((t) => t.createdAt + 1));
-    const t: Txn = { ...stamp(), type: 'txn', kind: by < 0 ? 'out' : 'in', accountId: next.id, amount: Math.abs(by), day, time, note: GAP_NOTE, createdAt };
+    const t: Txn = { ...stamp(), type: 'txn', kind: by < 0 ? 'out' : 'in', accountId: next.id, amount: Math.abs(by), day, time, note: GAP_NOTE, createdAt, ...(by ? {} : { deleted: true as const }) };
     made.push({ ...t, left: leftAfter(next, [...known, ...made], t) });
   }
   await save([next, ...along, ...made]);
 }
 
-export async function setPrefs(patch: Partial<Prefs>): Promise<void> {
+/** Remembers a choice, on the disk first. `quiet` is for what the user did not ask for: then they need not know when it cannot be stored. */
+export async function setPrefs(patch: Partial<Prefs>, quiet = false): Promise<void> {
+  if (!state.sample) {
+    try {
+      await patchLocal(db, 'prefs', patch);
+    } catch (e) {
+      if (!quiet) say(FULL, { warn: true });
+      throw e;
+    }
+    channel.postMessage('prefs');
+  }
   set({ prefs: { ...state.prefs, ...patch } });
-  if (state.sample) return;
-  await patchLocal(db, 'prefs', patch);
-  channel.postMessage('prefs');
 }
+/** The same straight from a tap. When it cannot be stored, that has been said. */
+export const choose = (patch: Partial<Prefs>): void => void setPrefs(patch).catch(() => {});
 
-export const toggleVeil = (): void => void setPrefs({ veil: !state.prefs.veil });
+/** Covers the balances at once: somebody may be looking. */
+export function toggleVeil(): void {
+  const veil = !state.prefs.veil;
+  set({ prefs: { ...state.prefs, veil } });
+  choose({ veil });
+}
 
 function firstRecords(accounts: { name: string; opening: Rial }[], cash: Rial, by: string): Rec[] {
   const at = now();
@@ -259,14 +299,19 @@ function firstRecords(accounts: { name: string; opening: Rial }[], cash: Rial, b
 
 export async function start(pass: string, accounts: { name: string; opening: Rial }[], cash: Rial): Promise<void> {
   vault = await createVault(db, pass, undefined, (by) => firstRecords(accounts, cash, by));
+  await begun();
+}
+
+/** The app is really used from now on. Other windows that are still on the first page have to know. */
+async function begun(): Promise<void> {
+  channel.postMessage('begun');
   void navigator.storage?.persist?.();
   await load();
 }
 
 export async function startFromFile(text: string, pass: string): Promise<void> {
   ({ vault } = await adoptFile(db, text, pass));
-  void navigator.storage?.persist?.();
-  await load();
+  await begun();
 }
 
 export async function unlock(pass: string): Promise<void> {
@@ -279,8 +324,10 @@ export async function unlockWithFace(): Promise<void> {
   await load();
 }
 
-export function lock(): void {
+/** `all` locks every window. That is for the button; one that is only left alone does not close another one that is in use. */
+export function lock(all = false): void {
   if (state.sample || state.phase !== 'open') return;
+  if (all) channel.postMessage('locked');
   vault = null;
   closeNote();
   closeSheet();
@@ -309,13 +356,17 @@ export async function forgetFace(): Promise<void> {
 
 export const backupText = (): Promise<string> => makeFile(db, vault!, [...state.records.values()]);
 
-export async function bringIn(text: string, pass?: string): Promise<{ added: number; changed: number }> {
-  const theirs = await openFile(text, { vault: vault!, pass });
+/** `lost` is how many things in it were not whole. */
+export async function bringIn(text: string, pass?: string): Promise<{ added: number; changed: number; lost: number }> {
+  const all = await openFile(text, { vault: vault!, pass });
+  const { records: theirs } = completed(all.filter(isWhole));
   const mine = [...state.records.values()];
   const merged = merge(mine, theirs);
   const before = new Map(mine.map((r) => [r.id, r]));
   await save(merged.records.filter((r) => before.get(r.id) !== r));
-  return { added: merged.added, changed: merged.changed };
+  // What could not be opened may be whole again.
+  if (state.broken) await load();
+  return { added: merged.added, changed: merged.changed, lost: all.length - theirs.length };
 }
 
 export async function wipe(): Promise<void> {
@@ -349,6 +400,8 @@ export function leaveSample(): void {
 channel.onmessage = ({ data }) => {
   if (data === 'wiped') return location.reload();
   if (state.sample) return;
+  if (data === 'begun') return state.phase === 'first' ? void boot() : undefined;
+  if (data === 'locked') return lock();
   if (data !== 'prefs') return void load();
   void readOne(db, 'prefs').then((prefs) => set({ prefs: { ...PREFS, ...(prefs as Partial<Prefs> | undefined) } }), () => {});
 };

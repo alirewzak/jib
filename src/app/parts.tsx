@@ -91,7 +91,12 @@ export function Amount({ ref, first, value, onChange, onEnter, missed = 0 }: {
       <span className="typed">
         {text ? <Digits text={text} /> : <span key={missed} className={missed ? 'nope' : undefined} aria-hidden="true">چقدر؟</span>}
         <TomanField ref={ref} data-first={first || undefined} aria-label="مبلغ، به تومان" value={value || null} onChange={(v) => onChange(v ?? 0)}
-          onKeyDown={(e) => { if (e.key === 'Enter') onEnter(); }} />
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            // Whatever gets the focus now would be pressed by the same key.
+            e.preventDefault();
+            onEnter();
+          }} />
       </span>
       {text && <small aria-hidden="true">تومان</small>}
     </label>

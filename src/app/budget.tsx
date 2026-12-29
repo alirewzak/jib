@@ -2,7 +2,7 @@ import { type CSSProperties, useId, useState } from 'react';
 import { fa } from '../core/digits.ts';
 import { type BudgetRow, budgetOf, limitAt, spentBy, suggestLimits } from '../core/ledger.ts';
 import { type Category, RESALE_ID } from '../core/model.ts';
-import { inShort, type Rial, short } from '../core/money.ts';
+import { inShort, type Rial, short, toman } from '../core/money.ts';
 import { addMonths, type Month, monthName, monthOf } from '../core/shamsi.ts';
 import { Lights, useGlow } from './glow.tsx';
 import { hueOf } from './hues.ts';
@@ -66,7 +66,8 @@ export function BudgetPage() {
   const { card, spot } = useGlow(false);
   const b = budgetOf(data.categories, data.txns, month, today);
   const last = addMonths(month, -1);
-  const canSuggest = month >= current && [...spentBy(data.txns, last).values()].some((v) => v > 0);
+  // Only of a month that is over is it known what was spent in it.
+  const canSuggest = month >= current && last < current && [...spentBy(data.txns, last).values()].some((v) => v > 0);
   const away = data.categories.filter((c) => c.hidden && !b.rows.some((r) => r.category.id === c.id));
   const over = (b.left ?? 0) < 0;
   const room = b.left === null ? null : inShort(Math.abs(b.left), Math.abs(b.left));
@@ -124,6 +125,8 @@ export function CategorySheet({ id, month }: { id?: string | undefined; month: M
   const changed = useChanged(name.trim(), icon, essential, hidden, limit);
   const resale = id === RESALE_ID;
 
+  /** A limit of its own that a later month has already. It goes on holding from then on. */
+  const later = Object.keys(old?.limits ?? {}).filter((m) => m > month).sort()[0];
   const past = [1, 2, 3].map((n) => (old ? spentBy(data.txns, addMonths(month, -n)).get(old.id) ?? 0 : 0)).filter((v) => v > 0);
   const saving = useSave();
   const save = (): void => (name.trim() ? saving(write) : setAsked(true));
@@ -145,6 +148,9 @@ export function CategorySheet({ id, month }: { id?: string | undefined; month: M
       {resale
         ? <p className="soft">جنسی که می‌خری تا بفروشی این‌جا می‌آید. از پولت کم می‌شود، ولی خرجِ زندگی نیست و سقفِ ماه را پر نمی‌کند.</p>
         : <MoneyInput label={`سقفِ ماهانه، از ${monthName(month)} به بعد`} value={limit} onChange={setLimit} />}
+      {!resale && later && old!.limits[later] !== limit && (
+        <p className="hint">از {monthName(later)} به بعد {old!.limits[later] === null ? 'بدونِ سقف گذاشته‌ای' : `${toman(old!.limits[later]!)} تومان گذاشته‌ای`}؛ آن همان می‌ماند.</p>
+      )}
       {past.length > 0 && <p className="soft">در {past.length > 1 ? `${fa(past.length)} ماهِ قبل به‌طورِ میانگین` : 'ماهِ قبل'} {short(past.reduce((a, v) => a + v, 0) / past.length)} تومان خرج شده.</p>}
       {limit !== null && <button type="button" className="link" onClick={() => setLimit(null)}>سقف نمی‌خواهم</button>}
       <label className="field"><span>اسم</span><input value={name} maxLength={30} onChange={(e) => setName(e.target.value)} /></label>

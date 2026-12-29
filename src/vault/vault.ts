@@ -1,4 +1,4 @@
-import type { Rec } from '../core/model.ts';
+import { isWhole, type Rec } from '../core/model.ts';
 import { type Bytes, dataKey, decode, encode, fromB64, open, passKey, passLength, random, ROUNDS, seal, toB64 } from './crypto.ts';
 import { type Disk, readLocal, readRows, writeAll } from './db.ts';
 
@@ -102,7 +102,8 @@ export async function loadRecords(db: Disk, vault: Vault): Promise<{ records: Re
   const rows = await readRows(db);
   const opened = await Promise.all(rows.map(async ([id, bytes]) => {
     try {
-      return decode(await open(vault.key, bytes, label.row(id))) as Rec;
+      const record = decode(await open(vault.key, bytes, label.row(id)));
+      return isWhole(record) ? record : null;
     } catch {
       return null;
     }
@@ -143,7 +144,7 @@ async function readData(file: BackupFile, key: CryptoKey): Promise<Rec[]> {
   throw new BadFile();
 }
 
-/** The records in a backup file. A file of the same family needs no passcode; any other asks for its own. */
+/** The records in a backup file, whole or not. A file of the same family needs no passcode; any other asks for its own. */
 export async function openFile(text: string, how: { vault: Vault; pass?: string }): Promise<Rec[]> {
   const file = parseFile(text);
   if (file.vaultId === how.vault.id) return readData(file, how.vault.key);

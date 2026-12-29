@@ -1,19 +1,20 @@
 import { useRef, useState } from 'react';
+import type { Fields } from '../core/change.ts';
 import { fa } from '../core/digits.ts';
 import { type Frequent, frequent, guessFor, unnamed } from '../core/ledger.ts';
 import { type Account, ME, MISC_ID, type Source, SOURCES, type Txn } from '../core/model.ts';
-import { type Rial, short, toman } from '../core/money.ts';
-import { type Day, dayLabel, type Moment, now } from '../core/shamsi.ts';
-import { hasHour, hourFor, isTyped, typedLater } from '../core/typed.ts';
+import { type Rial, toman } from '../core/money.ts';
+import { type Day, dayLabel, now } from '../core/shamsi.ts';
+import { hasHour, hourFor, typedLater } from '../core/typed.ts';
 import { SPLIT, splitUp } from './cost.tsx';
 import { Info } from './info.tsx';
 import { Jib } from './mascot.tsx';
 import { AmountZone, Chip, Icon, Kinds, Money, nameOf, Patch, Tiles, type Tile, TomanField, usableTiles } from './parts.tsx';
-import { AccountPick, DayPick, StaysSame } from './picks.tsx';
-import { recordTxn, removeTxn } from './record.ts';
+import { AccountPick, DayPick, StaysSame, useKnown } from './picks.tsx';
+import { changeTxn, nameTold, recordTxn, removeTxn } from './record.ts';
 import { Sheet, useChanged } from './sheet.tsx';
 import { change, type Data, useData, useStore } from './store.ts';
-import { closeSheet, openSheet, say, useSave } from './ui.ts';
+import { closeSheet, forgetKept, openSheet, say, useSave } from './ui.ts';
 
 /** One of the side questions, or none: then the pictures are there to tap. */
 type Panel = 'none' | 'from' | 'to' | 'day' | 'note' | 'fee';
@@ -62,32 +63,47 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   };
   const main = panel === 'none';
 
+  /** Whether the two accounts have changed places. */
+  const turned = useRef(false);
+  /** Money that came into an account did so as well when it is called a move, and the other way round. */
+  const pickKind = (k: Txn['kind']): void => {
+    if (k !== kind) {
+      const turn = old?.kind === 'move' ? k === 'in' : k === 'move' && kind === 'in';
+      if (turn !== turned.current) {
+        setAccountId(toId);
+        setToId(accountId);
+      }
+      turned.current = turn;
+      setKind(k);
+    }
+    setPanel('none');
+  };
+
   const account = (a: string): Account | undefined => data.accounts.find((x) => x.id === a);
   const onFirstDay = kind !== 'move' && Boolean(account(accountId)?.openedAt.startsWith(day));
   /** On the first day itself only the user knows whether it was before the balance was typed in. */
   const before = early && onFirstDay;
+  const cost = kind === 'move' ? fee ?? 0 : 0;
+  const what: Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'fee'> = { kind, accountId, amount, toId: kind === 'move' ? toId : undefined, fee: cost || undefined };
+  const { look, ask } = useKnown(data);
+  const hour = timed ? time : undefined;
+  /** What is known about something new already. Whatever was before the start is in none of that. */
+  const known = old || before ? null : look(what, day, hour);
   /** When it was. As long as nobody has said the hour, it is worked out from what is known about that day. */
-  const momentOf = (t: Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'fee'>): Moment =>
-    ({ day, time: timed || before ? time : old?.day === day ? old.time : hourFor(t, day, now(), data.accounts, data.typed) });
-  const save = (what: Partial<Txn>): void => {
+  const when = { day, time: hour ?? (old?.day === day ? old.time : known?.time ?? hourFor(what, day, now(), data.accounts, data.typed)) };
+  const save = (name: Partial<Txn>): void => {
+    const isUnclear = kind === 'in' && name.source === 'refund' && !name.categoryId;
     if (!amount) type();
-    if (!amount || (kind === 'move' && accountId === toId) || (kind === 'in' && what.source === 'refund' && !what.categoryId)) return setAsked(asked + 1);
-    const cost = kind === 'move' ? fee ?? 0 : 0;
-    const main = { kind, accountId, amount, toId: kind === 'move' ? toId : undefined, fee: cost || undefined };
-    const fields = {
-      ...main, ...momentOf(main),
+    else if (isUnclear) setPanel('none');
+    if (!amount || (kind === 'move' && accountId === toId) || isUnclear) return setAsked(asked + 1);
+    const fields: Fields = {
+      ...what, ...when,
       note: note.trim() || undefined,
       early: before ? true as const : undefined,
-      source: kind === 'in' ? what.source : undefined,
-      categoryId: kind === 'move' ? (cost ? MISC_ID : undefined) : (kind === 'out' || what.source === 'refund') && what.categoryId || undefined,
+      source: kind === 'in' ? name.source : undefined,
+      categoryId: kind === 'move' ? (cost ? MISC_ID : undefined) : (kind === 'out' || name.source === 'refund') && name.categoryId || undefined,
     };
-    // What the bank said was left holds only for that account at that moment, and what somebody typed in for what was missing then.
-    const elsewhere = old && ((['kind', 'accountId', 'toId', 'day', 'time'] as const).some((key) => old[key] !== fields[key]) || (isTyped(old) && old.amount !== amount));
-    saving(async () => {
-      if (!old) return recordTxn(fields);
-      await change<Txn>([old, { ...fields, ...(elsewhere ? { left: undefined, toLeft: undefined, toAt: undefined } : {}) }]);
-      say('تغییر ذخیره شد');
-    });
+    saving(async () => (old ? say(await changeTxn(old, fields) ?? 'تغییر ذخیره شد') : known?.isSame ? nameTold(known.told!, fields) : recordTxn(fields)));
   };
 
   const pickCategory = (picked: string): void => (old ? setCategoryId(picked) : save({ categoryId: picked, source: 'refund' }));
@@ -98,20 +114,25 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   const often = !old && kind === 'out' ? frequent(data.txns, today).filter((f) => active.some((a) => a.id === f.accountId)) : [];
   /** What is bought again and again is paid from where it always was, unless the user has said something else in this sheet. */
   const again = (f: Frequent): void => saving(() => {
-    const main = { kind: 'out' as const, amount: f.amount, accountId: chosen ? accountId : f.accountId };
-    return recordTxn({ ...main, ...momentOf(main), categoryId: f.categoryId, note: note.trim() || f.note, early: before && main.accountId === accountId ? true : undefined });
+    const it = { kind: 'out' as const, amount: f.amount, accountId: chosen ? accountId : f.accountId };
+    const isEarly = before && account(it.accountId)?.openedAt.startsWith(day);
+    const { told, isSame, time: at } = look(it, day, hour);
+    const fields: Fields = { ...it, day, time: at, categoryId: f.categoryId, note: note.trim() || f.note, early: isEarly ? true : undefined };
+    return isSame && !isEarly ? nameTold(told!, fields) : recordTxn(fields);
   });
-  const when = momentOf({ kind, accountId, amount });
   const chip = (to: Panel, icon: string, text: string, label: string) => <Chip icon={icon} label={label} text={text} open={panel === to} onTap={() => setPanel(main ? to : 'none')} />;
   /** Several people share it. What was typed so far goes along. */
   const share = (): void => openSheet(splitUp(data, {
     ...(old ? { id: old.id } : {}),
-    draft: { amount, accountId, day, time, timed, early: before, note: note.trim(), ...(kind === 'in' ? { back: true, to: ME } : {}) },
+    draft: {
+      way: kind === 'in' ? 'in' : 'out', amount, accountId, day, time, timed, early: before, note: note.trim(),
+      ...(kind === 'in' ? { back: true, to: ME } : categoryId ? { categoryId } : {}),
+    },
   }));
 
   return (
     <Sheet tall title={old ? 'ویرایش' : 'چی شد؟'} onClose={closeSheet} unsaved={old ? changed && 'change' : typed && 'new'} head={
-      <Kinds label="نوع" value={kind} onPick={(k) => { setKind(k); setPanel('none'); }} of={KINDS.filter(([k]) => k !== 'move' || active.length > 1 || old?.kind === 'move')} />
+      <Kinds label="نوع" value={kind} onPick={pickKind} of={KINDS.filter(([k]) => k !== 'move' || active.length > 1 || old?.kind === 'move')} />
     } foot={(old || kind === 'move') && (
       <>
         {old && <button type="button" className="plain danger" onClick={() => saving(() => removeTxn(old))}><Icon name="trash" size={20} />پاک کن</button>}
@@ -126,7 +147,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
             {often.map((f) => (
               <button type="button" key={`${f.categoryId}${f.amount}${f.note}`} onClick={() => again(f)}>
                 <Patch icon={data.categories.find((c) => c.id === f.categoryId)?.icon ?? 'shapes'} size={14} />
-                {f.note ?? nameOf(data.categories, f.categoryId)}، {short(f.amount)}{!chosen && f.accountId !== accountId && ` از ${nameOf(data.accounts, f.accountId)}`}
+                {f.note ?? nameOf(data.categories, f.categoryId)}، {toman(f.amount)}{!chosen && f.accountId !== accountId && ` از ${nameOf(data.accounts, f.accountId)}`}
               </button>
             ))}
           </div>
@@ -134,14 +155,15 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
       </AmountZone>
 
       <div className="chips">
-        {chip('from', 'wallet', nameOf(data.accounts, accountId), kind === 'in' ? 'به حسابِ' : 'از حسابِ')}
-        {kind === 'move' && chip('to', 'next', nameOf(data.accounts, toId), 'به حسابِ')}
+        {chip('from', 'wallet', `${kind === 'move' ? 'از ' : ''}${nameOf(data.accounts, accountId)}`, kind === 'in' ? 'به حسابِ' : 'از حسابِ')}
+        {kind === 'move' && chip('to', 'next', `به ${nameOf(data.accounts, toId)}`, 'به حسابِ')}
         {chip('day', 'calendar', `${dayLabel(day, today)}${before ? '، قبل از شروع' : timed ? `، ${fa(time)}` : ''}`, 'زمان')}
         {kind === 'move'
           ? chip('fee', 'tag', fee ? `کارمزد ${toman(fee)}` : 'کارمزد', 'کارمزد')
           : chip('note', 'note', note.trim() || 'یادداشت', 'یادداشت')}
       </div>
-      {kind !== 'move' && !before && (
+      {main && known && ask(known)}
+      {kind !== 'move' && !before && !known?.isSame && !known?.isPart && (
         <StaysSame account={account(accountId)} at={when} typed={typedLater({ id: old?.id ?? '', kind, accountId, amount, ...when, ...(old ? { createdAt: old.createdAt, sms: old.sms } : {}) }, accountId, data.typed)} />
       )}
       {kind === 'move' && asked > 0 && accountId === toId && <p className="hint warn">دو حسابِ متفاوت انتخاب کن.</p>}
@@ -209,6 +231,7 @@ export function NameSheet({ first = [] }: { first?: readonly string[] | undefine
   const likely = guess && (t.kind === 'out' ? usableTiles(data).find((c) => c.id === guess.categoryId) : SOURCES.find((s) => s.id === guess.source));
   const answer = async (patch: Partial<Txn>): Promise<void> => {
     await change<Txn>([t, patch]);
+    forgetKept(t.id);
     if (list.length === 1 && !skipped.length) {
       closeSheet();
       say('همه‌ی خرج‌ها اسم دارند', { icon: 'check' });
@@ -232,7 +255,7 @@ export function NameSheet({ first = [] }: { first?: readonly string[] | undefine
           <i>همین است</i>
         </button>
       )}
-      <Tiles key={t.id} items={t.kind === 'out' ? [...usableTiles(data), SPLIT] : backTiles(data, SOURCES.filter((s) => s.id !== 'refund'))} onPick={(picked) => {
+      <Tiles key={`tiles${t.id}`} items={t.kind === 'out' ? [...usableTiles(data), SPLIT] : backTiles(data, SOURCES.filter((s) => s.id !== 'refund'))} onPick={(picked) => {
         if (picked === SPLIT.id) return openSheet(splitUp(data, { id: t.id, naming: first }));
         void answer(t.kind === 'out' ? { categoryId: picked } : { source: picked as Source });
       }} />

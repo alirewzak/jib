@@ -4,8 +4,9 @@ import { sortNewest, unnamed } from '../core/ledger.ts';
 import { type Account, BANKS, CASH_ID, type Feed, type Txn } from '../core/model.ts';
 import { type Rial, toman } from '../core/money.ts';
 import { type Day, dayLabel, now, sooner } from '../core/shamsi.ts';
-import { type Asked, cameFrom, entriesOf, hidesCodes, learn, read, type Reading, sortOut, type Spot, startOf, toldOf, wordBefore } from '../core/sms.ts';
-import { nextName } from './accounts.tsx';
+import { type Asked, cameFrom, entriesOf, hidesCodes, idsFor, learn, movedTo, read, type Reading, sortOut, type Spot, startOf, whenWas, wordBefore } from '../core/sms.ts';
+import { hasHour } from '../core/typed.ts';
+import { nextName, toldIn } from './accounts.tsx';
 import type { Hue } from './hues.ts';
 import { Info, Title } from './info.tsx';
 import { InTurn, useStay } from './linger.tsx';
@@ -14,7 +15,7 @@ import { Icon, Item, Kinds, MoneyInput, nameOf, Patch } from './parts.tsx';
 import { takeFile } from './platform.ts';
 import { newsOf, showMoved } from './record.ts';
 import { Sheet } from './sheet.tsx';
-import { change, type Data, dataOf, getState, newAccount, newFeed, recordSms, setPrefs, useData, useStore } from './store.ts';
+import { asBefore, change, choose, type Data, dataOf, getState, newAccount, newFeed, recordSms, setPrefs, useData, useStore } from './store.ts';
 import { cell, closeSheet, openSheet, say, sheet, toast } from './ui.ts';
 
 /** The phone writes this before each message, so that they can be told apart. */
@@ -58,7 +59,9 @@ function askNames(first: readonly string[]): void {
 
 /** Writes down every message of a known account, then asks about the others one after the other. */
 export async function take(text: string, so: Pick<Pile, 'written' | 'ids' | 'joined' | 'until' | 'aside'> = { written: 0, ids: [] }): Promise<void> {
-  const { records, prefs, today } = getState();
+  const { records, prefs, today, phase } = getState();
+  // Locked in the meantime. Nothing is known then, and every message would seem to be a strange one.
+  if (phase !== 'open') return;
   const { feeds, categories, accounts } = dataOf(records);
   const txns = allTxns();
   const found = sortOut(text, { feeds, txns, skipped: new Set(prefs.smsSkipped), today });
@@ -125,8 +128,8 @@ export async function takeCopied(): Promise<void> {
     return say('گوشی اجازه نداد؛ انگشتت را روی کادر نگه دار و خودت بچسبان', { warn: true });
   }
   // Only the phone itself cuts messages apart. So it is set up, tested or not.
-  if (text.includes(CUT)) await seePhone(text);
-  // When it cannot be stored, the store has already said so.
+  // When something cannot be stored, the store has already said so. That is no reason not to read the messages.
+  if (text.includes(CUT) && getState().phase === 'open') await seePhone(text).catch(() => {});
   await take(text).catch(() => {});
 }
 
@@ -232,17 +235,25 @@ function Ask({ asked: { key: id, text, reading, shop }, left, aside, work }: { a
     if (!shape || amount === null || !way || !accountId || (isNew && !name.trim())) return setMissed(missed + 1);
     work(async () => {
       const when = pile.get()?.until ?? now();
+      const { brand, mark, frame } = shown;
+      const like = { frame, shape, ...(brand ? { brand } : {}), ...(mark ? { mark } : {}) };
+      // One that does not say its day came before those that stand behind it.
+      const behind = shown.day ? undefined
+        : whenWas(id, sortOut(pile.get()?.text ?? text, { feeds: [...data.feeds, newFeed({ accountId, ...like })], txns: allTxns(), skipped: new Set(getState().prefs.smsSkipped), today }).fresh, when);
       // This one is written the way it was shown, whatever would be read out of it.
-      const said: Reading = { ...shown, way, amount, balance };
+      const said: Reading = { ...shown, way, amount, balance, ...behind };
       const start = startOf(said, when);
       const fresh = isNew ? newAccount(name.trim(), start?.opening ?? inIt ?? 0, start?.openedAt) : null;
-      const { brand, mark, frame } = shown;
+      const ids = idsFor(shown);
+      const isFree = (one: string): boolean => !getState().records.has(one);
+      if (fresh && ids && isFree(ids.account)) fresh.id = ids.account;
       const word = at.balance === null ? null : wordBefore(text, shown.spots[at.balance]!);
       const account = fresh?.id ?? accountId;
       // The same kind of message once more: what was learned before stays.
       const old = data.feeds.find((f) => f.accountId === account && f.frame === frame && f.mark === (mark ?? undefined));
       const ways = [...shape.ways, ...(old?.shape?.ways ?? []).filter((w) => w.words !== shape.ways[0]?.words)];
-      const feed = newFeed({ accountId: account, frame, shape: { ...shape, ways }, ...(brand ? { brand } : {}), ...(mark ? { mark } : {}), ...(word ? { word } : {}) }, old);
+      const feed = newFeed({ accountId: account, ...like, shape: { ...shape, ways }, ...(word ? { word } : {}) }, old);
+      if (!old && ids && isFree(ids.feed)) feed.id = ids.feed;
       const { add, change: changed } = entriesOf([{ key: id, text, reading: said, feed, ...(shop ? { shop } : {}) }], allTxns(), when, data.categories, data.accounts);
       /** What is in the new account was typed in just now, and knows of every message there is. */
       const typed = fresh !== null && !start;
@@ -255,11 +266,12 @@ function Ask({ asked: { key: id, text, reading, shop }, left, aside, work }: { a
     });
   };
   const skip = (): void => work(async () => {
-    const rest = pile.get();
+    const [rest, before] = [pile.get(), toast.get()];
     await setPrefs({ smsSkipped: [...getState().prefs.smsSkipped, id] });
     if (rest) await take(rest.text, { ...rest, aside: id });
     // With another one to ask about, the way back stands above that: a notice would lie over the question.
-    if (!pile.get() && !toast.get()?.warn) say('این پیامک را کنار گذاشتم', { icon: 'message', undo: () => void askAgain([id], rest?.text ?? text, { written: 0, ids: [], until: rest?.until }) });
+    const news = toast.get();
+    if (!pile.get() && !(news?.warn && news !== before)) say('این پیامک را کنار گذاشتم', { icon: 'message', undo: () => void askAgain([id], rest?.text ?? text, { written: 0, ids: [], until: rest?.until }) });
   });
 
   const lacks = missed > 0 && (amount === null ? 'مبلغ را در پیامک نشانم بده.' : !way ? 'بگو پول رفت یا آمد.' : !accountId ? 'بگو مالِ کدام حساب است.' : isNew && !name.trim() ? 'اسمِ حسابِ تازه را بنویس.' : null);
@@ -379,25 +391,21 @@ export function FeedSheet({ id }: { id: string }) {
   const others = data.accounts.filter((a) => a.active && a.id !== id && a.id !== CASH_ID);
   type Both = Feed | Txn;
   const move = (to: Account): void => {
-    // Also what was thrown away: at the bank it still moved the money. A move between these two already has the other one on its other side.
-    const txns = allTxns();
-    const mine: Both[] = [...feeds, ...cameFrom(id, txns.filter((t) => t.kind !== 'move' || (t.accountId !== to.id && t.toId !== to.id)))];
-    const to2 = (r: Both, account: string): Partial<Both> => (r.type === 'txn' && r.toId === id ? { toId: account } : { accountId: account });
+    const all: [Both, Partial<Both>][] = [...feeds.map((f): [Both, Partial<Both>] => [f, { accountId: to.id }]), ...movedTo(id, to.id, allTxns())];
     closeSheet();
-    void change<Both>(...mine.map((r): [Both, Partial<Both>] => [r, to2(r, to.id)])).then(() =>
-      say(`پیامک‌ها رفت به حسابِ ${to.name}`, { icon: 'message', undo: () => void change<Both>(...mine.map((r): [Both, Partial<Both>] => [r, to2(r, id)])) }), () => {});
+    void change<Both>(...all).then(() => say(`پیامک‌ها رفت به حسابِ ${to.name}`, { icon: 'message', undo: () => void change<Both>(...asBefore(all)).catch(() => {}) }), () => {});
   };
   const cut = (): void => {
     closeSheet();
     void change<Feed>(...feeds.map((f): [Feed, Partial<Feed>] => [f, { deleted: true }])).then(() =>
-      say(`پیامکِ ${name} جدا شد`, { icon: 'message', undo: () => void change<Feed>(...feeds.map((f): [Feed, Partial<Feed>] => [f, { deleted: undefined }])) }), () => {});
+      say(`پیامکِ ${name} جدا شد`, { icon: 'message', undo: () => void change<Feed>(...feeds.map((f): [Feed, Partial<Feed>] => [f, { deleted: undefined }])).catch(() => {}) }), () => {});
   };
   return (
     <Sheet title={`پیامکِ ${name}`} about="feed" onClose={closeSheet} foot={<button type="button" className="plain danger" onClick={cut}>جدا کن</button>}>
       <dl className="told">
         {marks.length > 0 && <div><dt>شماره‌ی حساب در پیامک</dt><dd><bdi dir="ltr">{fa(marks.join('  '))}</bdi></dd></div>}
         <div><dt>نوشته‌شده از پیامک</dt><dd>{fa(items.length)} مورد</dd></div>
-        {last && <div><dt>آخرین پیامک</dt><dd>{dayLabel(last.day, today)}، {fa(last.time)}</dd></div>}
+        {last && <div><dt>آخرین پیامک</dt><dd>{dayLabel(last.day, today)}{hasHour(last) && `، ${fa(last.time)}`}</dd></div>}
       </dl>
       {others.length > 0 && (
         <div className="whose">
@@ -452,7 +460,7 @@ export function SmsGroup() {
 const Unfinished = ({ icon, way, word, children }: { icon: string; way: string; word?: string; children: ReactNode }) => (
   <div className="with-x">
     <button type="button" className="notice" onClick={() => openSheet(word ? { kind: 'guide', word } : { kind: 'guide' })}><Patch icon={icon} /><span>{children}</span><b>{way}</b></button>
-    <button type="button" className="round" aria-label="بی‌خیالِ راه انداختنِ گوشی" onClick={() => void setPrefs({ guideAt: 0, codesShown: false })}><Icon name="x" size={20} /></button>
+    <button type="button" className="round" aria-label="بی‌خیالِ راه انداختنِ گوشی" onClick={() => choose({ guideAt: 0, codesShown: false })}><Icon name="x" size={20} /></button>
   </div>
 );
 
@@ -476,7 +484,7 @@ export function SmsBox() {
       <Patch icon="message" />
       <div><b>ثبتِ خودکارِ خرج‌ها</b><div className="titled"><small>با پیامکِ بانک</small><Info of="sms" /></div></div>
       <button type="button" className="plain" onClick={() => openSheet({ kind: 'sms' })}>وصل کن</button>
-      <button type="button" className="round" aria-label="فعلاً نه" onClick={() => void setPrefs({ smsLater: true })}><Icon name="x" size={20} /></button>
+      <button type="button" className="round" aria-label="فعلاً نه" onClick={() => choose({ smsLater: true })}><Icon name="x" size={20} /></button>
     </div>
   );
 }
@@ -485,7 +493,7 @@ export function SmsBox() {
 export function Gaps() {
   const data = useData();
   const apart = useMemo(() => data.accounts.filter((a) => {
-    const told = a.active && data.feeds.some((f) => f.accountId === a.id) && toldOf(a, data.txns);
+    const told = a.active && data.feeds.some((f) => f.accountId === a.id) && toldIn(a, data);
     return told && told.bank !== told.book;
   }), [data]);
   return apart.map((a) => (

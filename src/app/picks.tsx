@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { toldAlready } from '../core/change.ts';
 import { fa } from '../core/digits.ts';
 import { balances } from '../core/ledger.ts';
-import type { Account } from '../core/model.ts';
-import { short } from '../core/money.ts';
-import { addDays, addMonths, type Day, dayLabel, type Moment, monthLabel, monthOf } from '../core/shamsi.ts';
-import { Icon, MonthGrid, Secret } from './parts.tsx';
+import type { Account, Txn } from '../core/model.ts';
+import { short, toman } from '../core/money.ts';
+import { addDays, addMonths, type Day, dayLabel, type Moment, monthLabel, monthOf, now } from '../core/shamsi.ts';
+import { hasHour, placed } from '../core/typed.ts';
+import { Icon, MonthGrid, nameOf, Secret } from './parts.tsx';
 import type { Data } from './store.ts';
 
 export function AccountPick({ data, picked, onPick }: { data: Data; picked: string | undefined; onPick: (id: string) => void }) {
@@ -29,6 +31,42 @@ export function StaysSame({ account, at, typed }: { account: Account | undefined
       {isEarly ? `این ${account!.openedAt.startsWith(at.day) ? 'ساعت' : 'روز'} پیش از شروعِ برنامه است` : 'بعد از این، موجودیِ واقعیِ حساب را خودت نوشته‌ای'}؛ در فهرست می‌آید ولی پولِ حساب را عوض نمی‌کند.
     </p>
   );
+}
+
+/** What the user has said about these two items. */
+interface Said { same?: { of: string; is: boolean }; part?: { of: string; is: boolean } }
+interface Known { told: Txn | null; isSame: boolean; gap: Txn | null; isPart: boolean; time: string }
+type What = Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'fee'>;
+
+/**
+ * Something new that is written down by hand may be known already: a message has told it, or it is a part of a difference that nobody
+ * has explained yet. The app begins with what is more likely, and the user can say that it is not so.
+ */
+export function useKnown(data: Data): { look: (t: What, day: Day, hour?: string) => Known; ask: (known: Known) => React.ReactNode } {
+  const [said, setSaid] = useState<Said>({});
+  const look = (t: What, day: Day, hour?: string): Known => {
+    const found = toldAlready({ ...t, day, ...(hour ? { time: hour } : {}) }, data.txns);
+    const isSame = found !== null && (said.same?.of === found.told.id ? said.same.is : found.isSame);
+    const free = placed(t, day, now(), data.accounts, data.typed, null);
+    const at = free.gap && said.part?.of === free.gap.id ? placed(t, day, now(), data.accounts, data.typed, said.part.is) : free;
+    return { told: found?.told ?? null, isSame, gap: isSame || hour ? null : at.gap, isPart: at.isPart, time: isSame ? found.told.time : hour ?? at.time };
+  };
+  const ask = ({ told, isSame, gap, isPart }: Known): React.ReactNode => {
+    const name = told && (told.note ?? (told.categoryId && nameOf(data.categories, told.categoryId)));
+    return (
+      <>
+        {told && (
+          <label className="check"><input type="checkbox" checked={isSame} onChange={(e) => setSaid({ ...said, same: { of: told.id, is: e.target.checked } })} />
+            <span>همان{name && ` «${name}»`} است که پیامکش {hasHour(told) && `ساعتِ ${fa(told.time)} `}آمد<small>{isSame ? 'با همان یکی می‌شود و دو بار حساب نمی‌شود.' : 'اگر همان است تیک بزن، وگرنه دو بار حساب می‌شود.'}</small></span></label>
+        )}
+        {gap && (
+          <label className="check"><input type="checkbox" checked={isPart} onChange={(e) => setSaid({ ...said, part: { of: gap.id, is: e.target.checked } })} />
+            <span>جزوِ همان {toman(gap.amount)} تومانی است که {gap.kind === 'out' ? 'کم' : 'زیاد'} بود<small>عددی که خودت برای {nameOf(data.accounts, gap.accountId)} نوشتی عوض نمی‌شود.</small></span></label>
+        )}
+      </>
+    );
+  };
+  return { look, ask };
 }
 
 export function DayPick({ day, time, today, onPick }: { day: Day; time: string; today: Day; onPick: (day: Day, time: string) => void }) {

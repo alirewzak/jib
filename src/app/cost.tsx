@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import type { Fields } from '../core/change.ts';
 import { fa } from '../core/digits.ts';
 import { unnamed } from '../core/ledger.ts';
 import { type Group, ME, MISC_ID, type Person, type Shared, type Txn } from '../core/model.ts';
@@ -9,12 +10,12 @@ import { hasHour, hourFor, typedLater } from '../core/typed.ts';
 import { Info } from './info.tsx';
 import { AmountZone, calledOf, Chip, Icon, Kinds, nameOf, Patch, type Tile, Tiles, usableTiles } from './parts.tsx';
 import { type Amounts, Head, OwnAmounts, People } from './people.tsx';
-import { AccountPick, DayPick, StaysSame } from './picks.tsx';
-import { newsOf, removeTxn, sayRecorded } from './record.ts';
+import { AccountPick, DayPick, StaysSame, useKnown } from './picks.tsx';
+import { changeTxn, newsOf, removeTxn, sayRecorded } from './record.ts';
 import { CATEGORY_ICONS, ICON_NAMES, type IconName } from './shapes.ts';
 import { Sheet, useChanged } from './sheet.tsx';
 import { addGroup, addTxn, change, type Data, dataOf, getState, useData, useStore } from './store.ts';
-import { closeSheet, type CostDraft, type CostStart, go, openSheet, say, type SheetState, useSave } from './ui.ts';
+import { closeSheet, type CostDraft, type CostStart, forgetKept, go, openSheet, say, type SheetState, useSave } from './ui.ts';
 
 /** Stands beside the categories: something that several people share. */
 export const SPLIT: Tile = { id: 'split', name: 'دُنگی', icon: 'pizza' };
@@ -56,7 +57,9 @@ function whoOf(group: Group, shared: Shared | undefined, payer: string): Who {
 
 interface Pay { from: string; to: string }
 /** Who probably gives whom money: as it is needed to become even, and the user first. */
-function payOf(group: Group, items: readonly Txn[], { from, to }: Partial<Pay>): Pay {
+function payOf(group: Group, items: readonly Txn[], said: Partial<Pay>): Pay {
+  // Somebody of another group has nothing to do with this one.
+  const [from, to] = [said.from, said.to].map((id) => (group.people.some((p) => p.id === id) ? id : undefined));
   const list = movesOf(group, items).filter((m) => (!from || m.from === from) && (!to || m.to === to));
   const best = list.find((m) => m.from === ME || m.to === ME) ?? list[0];
   const other = (than: string): string => group.people.find((p) => p.id !== than)?.id ?? ME;
@@ -91,7 +94,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const [old] = useState(() => [...data.shared, ...data.txns].find((t) => t.id === id));
   const was = old?.shared;
   /** It is in the books of the user already, so it is known that the money went out of their pocket, or into it. */
-  const known = old && !was ? old.kind : null;
+  const known = old && !was ? draft?.way ?? old.kind : null;
   const active = data.accounts.filter((a) => a.active);
 
   const [group, setGroup] = useState(first);
@@ -115,7 +118,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   /** As long as nobody has said an hour, this one only stands in the field. */
   const [time, setTime] = useState(() => (timed ? draft?.time ?? old!.time : day === today ? now().time : '12:00'));
   const [note, setNote] = useState(draft?.note ?? old?.note ?? '');
-  const [category, setCategory] = useState(old?.categoryId);
+  const [category, setCategory] = useState(draft?.categoryId ?? old?.categoryId);
   const categoryId = category ?? usualCategory(data, items);
   const [panel, setPanel] = useState<Panel>('none');
   /** How many times saving was tried with something missing. */
@@ -129,7 +132,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const added = !back && who.own && who.among.every((p) => who.parts[p]) ? sum(who.parts, who.among) : 0;
   const total = amount || added;
   const parts = splitCost(total, who.among, who.own ? who.parts : {});
-  const paid = who.several ? splitCost(total, who.payers, who.paid) : { [who.payers[0]!]: total };
+  const paid = who.several && who.payers.length > 1 ? splitCost(total, who.payers, who.paid) : { [who.payers[0]!]: total };
   const fromMe = back ? pay.from === ME : who.payers.includes(ME);
   const toMe = back && pay.to === ME;
   const called = (p: string): string => calledOf(group, p);
@@ -139,11 +142,13 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const kind = toMe ? 'in' : 'out';
   /** What went out of the user's own pocket, or into it. */
   const mine = back ? (fromMe || toMe ? total : 0) : paid?.[ME] ?? 0;
+  const hour = timed ? time : undefined;
+  const { look, ask } = useKnown(data);
+  /** What is known already about something new that the user paid or got. */
+  const found = old || early || !mine ? null : look({ kind, accountId, amount: mine }, day, hour);
   /** When it was. As long as nobody has said the hour, it is worked out from what is known about that day. */
-  const when: Moment = { day, time: timed || early ? time : old?.day === day ? old.time : hourFor({ kind, accountId, amount: mine }, day, now(), opened ? [opened] : [], data.typed) };
+  const when: Moment = { day, time: hour ?? (old?.day === day ? old.time : found?.time ?? hourFor({ kind, accountId, amount: mine }, day, now(), opened ? [opened] : [], data.typed)) };
   const where = { kind, amount: mine, accountId: mine ? accountId : '', ...when, early } as const;
-  /** What the bank said was left holds only for that account at that moment. */
-  const elsewhere = old && (['kind', 'accountId', 'day', 'time'] as const).some((key) => old[key] !== where[key]) ? { left: undefined } : {};
 
   const save = (): void => {
     if (!total) field.current!.focus({ preventScroll: true });
@@ -151,25 +156,29 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
     const shared: Shared = back
       ? { group: group.id, paid: { [pay.from]: total }, parts: { [pay.to]: total }, back: true }
       : { group: group.id, paid: noZeros(paid!), parts: noZeros(parts!) };
-    const fields = {
+    const fields: Fields = {
       ...where, shared, note: back ? undefined : note.trim() || undefined, categoryId: back ? undefined : categoryId, source: undefined,
       // Money that was only moved between the own accounts has these, and it may turn out to have been for others.
-      toId: undefined, fee: undefined, toLeft: undefined, toAt: undefined,
-    } as const;
+      toId: undefined, fee: undefined,
+    };
     const own = back ? 0 : shared.parts[ME] ?? 0;
     const text = back
       ? `${called(pay.from)} ${short(total)} تومان به ${called(pay.to)} ${fromMe ? 'دادی' : 'داد'}`
       : own ? `ثبت شد؛ سهمِ تو ${short(own)} تومان` : mine ? 'ثبت شد؛ همه‌اش را از بقیه می‌گیری' : 'ثبت شد';
     saving(async () => {
-      if (old) {
-        await change<Txn>([old, { ...fields, ...elsewhere }]);
+      const told = found?.isSame ? found.told : null;
+      if (old || told) {
+        const more = await changeTxn((old ?? told)!, told ? { ...fields, day: told.day, time: told.time, note: fields.note ?? told.note } : fields);
         const { txns } = dataOf(getState().records);
         const rest = naming && unnamed(txns).length;
-        if (rest) return () => openSheet({ kind: 'name', first: naming });
-        say(naming ? 'همه‌ی خرج‌ها اسم دارند' : was ? 'تغییر ذخیره شد' : text, naming || was ? { icon: 'check' } : { icon: back ? 'swap' : group.icon });
+        if (rest) {
+          forgetKept(old!.id);
+          return () => openSheet({ kind: 'name', first: naming });
+        }
+        say(naming ? 'همه‌ی خرج‌ها اسم دارند' : more ?? (was ? 'تغییر ذخیره شد' : text), naming || was ? { icon: 'check' } : { icon: back ? 'swap' : group.icon });
         return;
       }
-      const t = await addTxn(fields as Parameters<typeof addTxn>[0]);
+      const t = await addTxn(fields);
       const { records } = getState();
       const news = own ? newsOf(dataOf(records), categoryId, day, today, own) : null;
       sayRecorded(t, news?.warn ? news.text : text, news?.warn);
@@ -177,7 +186,11 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   };
   /** Not shared after all: it was all for the user. What was changed in the sheet meanwhile holds for it, too. */
   const alone = (): void => saving(async () => {
-    await change<Txn>([old!, { shared: undefined, ...(mine ? { ...where, ...elsewhere } : {}), ...(back ? {} : { note: note.trim() || undefined, categoryId: category }) }]);
+    const now = { ...old!, ...(mine ? where : {}) };
+    // Money that was given back has no name of its own. It may have had one before.
+    const before = old!.past?.find((p) => !p.shared && p.kind === now.kind);
+    const name = back ? { note: before?.note, source: before?.source, categoryId: before?.categoryId } : { note: note.trim() || undefined, categoryId: category };
+    await changeTxn(old!, { ...now, ...name, shared: undefined } as Fields);
     say('از دُنگی بیرون آمد؛ حالا یک موردِ معمولی است');
   });
 
@@ -218,14 +231,21 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
         {(fromMe || toMe) && chip('from', 'wallet', nameOf(data.accounts, accountId), toMe ? 'به حسابِ' : 'از حسابِ')}
         {chip('day', 'calendar', `${dayLabel(day, today)}${early ? '، قبل از شروع' : timed ? `، ${fa(time)}` : ''}`, 'زمان')}
       </div>
-      {!early && opened && <StaysSame account={opened} at={when} typed={typedLater({ id: old?.id ?? '', ...where, accountId, ...(old ? { createdAt: old.createdAt, sms: old.sms } : {}) }, accountId, data.typed)} />}
+      {panel === 'none' && found && ask(found)}
+      {!early && opened && !found?.isSame && !found?.isPart && <StaysSame account={opened} at={when} typed={typedLater({ id: old?.id ?? '', ...where, accountId, ...(old ? { createdAt: old.createdAt, sms: old.sms } : {}) }, accountId, data.typed)} />}
       <div className="panel">
         {panel === 'group' && (
           <div className="choices">
             {data.groups.filter((g) => !g.done || g.id === group.id).map((g) => (
-              <button type="button" key={g.id} aria-pressed={g.id === group.id} onClick={() => { setGroup(g); set(start(g, itemsOf(data, g))); setPanel('none'); }}><b>{g.name}</b><small>{fa(g.people.length)} نفر</small></button>
+              <button type="button" key={g.id} aria-pressed={g.id === group.id} onClick={() => {
+                if (g.id !== group.id) {
+                  setGroup(g);
+                  set(start(g, itemsOf(data, g)));
+                }
+                setPanel('none');
+              }}><b>{g.name}</b><small>{fa(g.people.length)} نفر</small></button>
             ))}
-            <button type="button" onClick={() => openSheet({ kind: 'group', cost: { ...(id ? { id } : {}), ...(naming ? { naming } : {}), draft: { ...draft, back, amount, accountId, day, time, timed, early: Boolean(early), note } } })}><b>جمعِ تازه</b><Icon name="plus" size={20} /></button>
+            <button type="button" onClick={() => openSheet({ kind: 'group', cost: { ...(id ? { id } : {}), ...(naming ? { naming } : {}), draft: { ...draft, back, amount, accountId, day, time, timed, early: Boolean(early), note, ...(category ? { categoryId: category } : {}) } } })}><b>جمعِ تازه</b><Icon name="plus" size={20} /></button>
           </div>
         )}
         {panel === 'from' && <AccountPick data={data} picked={accountId} onPick={(a) => { setAccountId(a); setPanel('none'); }} />}
@@ -295,7 +315,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
   const data = useData();
   const old = data.groups.find((g) => g.id === id);
   /** Whoever has a part in something cannot be taken out any more. */
-  const [used] = useState(() => new Set(old ? itemsOf(data, old).flatMap(({ shared }) => [...Object.keys(shared!.paid), ...Object.keys(shared!.parts)]) : []));
+  const used = new Set(old ? itemsOf(data, old).flatMap(({ shared }) => [...Object.keys(shared!.paid), ...Object.keys(shared!.parts)]) : []);
   const [name, setName] = useState(old?.name ?? '');
   const [icon, setIcon] = useState(old?.icon ?? 'pizza');
   const [icons, setIcons] = useState(false);
@@ -319,8 +339,10 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
   const setRows = (changed: readonly Row[]): void => setList(changed.at(-1)?.name ? [...changed, newRow()] : changed);
   const type = (row: Row, text: string): void => {
     if (!TOGETHER.test(text)) return setRows(list.map((r) => (r === row ? { ...r, name: text } : r)));
-    const [first = '', ...more] = namesIn(text);
     const at = list.indexOf(row);
+    // Who stands in another row already is not a second person.
+    const there = new Set(list.filter((r) => r !== row).map((r) => r.name.trim()));
+    const [first = '', ...more] = namesIn(text).filter((n) => !there.has(n));
     const changed = [...list.slice(0, at), { ...row, name: first }, ...more.map((n) => newRow(n)), ...list.slice(at + 1)];
     const end = changed.at(-1)?.name ? [...changed, newRow()] : changed;
     setList(end);
@@ -328,12 +350,14 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
   };
   const add = (person: string): void => setRows([...list.slice(0, -1), { ...list.at(-1)!, name: person }]);
   const here = new Set(list.map((r) => r.name.trim()));
-  const others = [...new Set(data.groups.flatMap((g) => g.people).filter((p) => p.id !== ME).map((p) => p.name))].filter((n) => !here.has(n)).slice(0, 8);
+  const offered = [...new Set(data.groups.flatMap((g) => g.people).filter((p) => p.id !== ME).map((p) => p.name))].filter((n) => !here.has(n)).slice(0, 8);
 
   const people: Person[] = [{ id: ME, name: 'من' }];
+  /** Whoever stands in one of the other rows, also in a later one, is somebody else. */
+  const others = (row: Row): Person[] => list.filter((r) => r !== row && r.id).map((r) => ({ id: r.id!, name: r.name }));
   for (const r of list) {
     const text = r.name.replace(/\s+/g, ' ').trim() || (r.id && used.has(r.id) ? old!.people.find((p) => p.id === r.id)!.name : '');
-    if (text) people.push(r.id ? { id: r.id, name: text } : personFor(text, data.groups, people, () => `new-${r.key}`));
+    if (text) people.push(r.id ? { id: r.id, name: text } : personFor(text, data.groups, [...people, ...others(r)], () => `new-${r.key}`));
   }
   const save = (): void => {
     if (people.length < 2) return setAsked(asked + 1);
@@ -376,7 +400,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
 
       <section className="who">
         <header><h3>آدم‌ها</h3><small className="soft">خودت هم هستی</small></header>
-        {others.length > 0 && <div className="banks">{others.map((n) => <button type="button" key={n} onClick={() => add(n)}><Icon name="plus" size={16} />{n}</button>)}</div>}
+        {offered.length > 0 && <div className="banks">{offered.map((n) => <button type="button" key={n} onClick={() => add(n)}><Icon name="plus" size={16} />{n}</button>)}</div>}
         <ul className="names" ref={box}>
           {list.map((r, i) => {
             const last = i === list.length - 1;

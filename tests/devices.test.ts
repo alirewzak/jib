@@ -339,6 +339,50 @@ function live2(seed: number, sameAmounts: boolean, typing = false): { phone: Rec
   return { ...state, bank, spent };
 }
 
+describe('a slow transfer that each device knows in its own way', () => {
+  const [one, two] = [account('one'), account('two', { opening: 50_000_000 })];
+  const move = (id: string, by: string, minute: number, sms: string[], extra: Partial<Txn> = {}): Txn =>
+    txn(id, by, minute, { kind: 'move', toId: 'two', amount: 20_000_000, time: '10:00', sms, left: 80_000_000, ...extra });
+  const both = { toAt: '1405-10-05 12:10', toLeft: 70_000_000 };
+  const into = (extra: Partial<Txn> = {}): Txn => told('k2', 60, { kind: 'in', accountId: 'two', amount: 20_000_000, time: '12:10', left: 70_000_000, ...extra });
+  const there = (list: readonly Rec[]) => [Object.fromEntries(balances(live(list, 'account'), live(list, 'txn'))), live(list, 'txn').map((t) => [t.kind, t.sms])];
+  test('stays one move with both messages, whatever became of the second half on the other device', () => {
+    const phone = [one, two, move('hand', 'phone', 30, ['k1', 'k2'], both)];
+    const half = move('sms-k1', 'laptop', 90, ['k1']);
+    for (const other of [[], [into()], [touch(into(), { deleted: true }, 'laptop', T0 + 95 * MIN)]]) {
+      expect(there(together(phone, [one, two, half, ...other]))).toEqual([{ one: 80_000_000, two: 70_000_000 }, [['move', ['k1', 'k2']]]]);
+    }
+  });
+  test('but what somebody called something else is something else', () => {
+    const phone = [one, two, move('hand', 'phone', 30, ['k1', 'k2'], both)];
+    const [balance] = there(together(phone, [one, two, move('sms-k1', 'laptop', 90, ['k1'], { kind: 'out', toId: undefined as never, categoryId: 'cat-gym' }), into()]));
+    expect(balance).toEqual({ one: 80_000_000, two: 70_000_000 });
+  });
+});
+
+describe('messages that one device has moved to another account', () => {
+  const [one, two] = [account('one'), account('two', { opening: 50_000_000 })];
+  const feed: Feed = { id: 'f', updatedAt: T0, by: 'phone', type: 'feed', accountId: 'one', frame: '' };
+  const [a, b] = [told('a', 5, { left: undefined as never }), told('b', 6, { left: undefined as never, time: '13:00', amount: 2_000_000 })];
+  /** The laptop has moved the sender and what it had written down. */
+  const moved = [one, two, touch(feed, { accountId: 'two' }, 'laptop', T0 + 60 * MIN), touch(a, { accountId: 'two' }, 'laptop', T0 + 60 * MIN)];
+  const left = (list: readonly Rec[]) => Object.fromEntries(balances(live(list, 'account'), live(list, 'txn')));
+  test('takes along what the other device went on reading into the old one', () => {
+    expect(left(together([one, two, feed, a, b], moved))).toEqual({ one: 100_000_000, two: 43_000_000 });
+    // And what only got a name there, after it was moved here.
+    const named = touch(a, { categoryId: 'cat-gym' }, 'phone', T0 + 90 * MIN);
+    const both = together([one, two, feed, named, b], moved);
+    expect(left(both)).toEqual({ one: 100_000_000, two: 43_000_000 });
+    expect(live(both, 'txn').find((t) => t.id === 'sms-a')).toMatchObject({ categoryId: 'cat-gym' });
+  });
+  test('but not what was written by hand, nor what another sender still tells about the old one', () => {
+    const hand = txn('hand', 'phone', 20, { amount: 1_000_000 });
+    expect(left(together([one, two, feed, a, hand], moved))).toEqual({ one: 99_000_000, two: 45_000_000 });
+    const other: Feed = { ...feed, id: 'g' };
+    expect(left(together([one, two, feed, other, a, b], [...moved, other]))).toEqual({ one: 98_000_000, two: 45_000_000 });
+  });
+});
+
 describe('two devices that go on for weeks and are brought together now and then', () => {
   test.each([
     ['amounts of every kind', false, false], ['the same few amounts again and again', true, false], ['balances typed in now and then', false, true],

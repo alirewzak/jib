@@ -30,14 +30,16 @@ export function factsNow(): Facts {
   };
 }
 
-export async function keepNote(note: Note, pictures: ReadonlyMap<string, Bytes>, gone: readonly string[] = []): Promise<void> {
+/** Locked with the `key` of the moment in which the user said so: the app may have locked itself since, and then there is none any more. */
+export async function keepNote(note: Note, pictures: ReadonlyMap<string, Bytes>, gone: readonly string[] = [], key = noteKey()): Promise<void> {
+  if (!key && getState().phase === 'locked') throw new Error('locked');
   try {
-    await saveNote(await notesDisk(), noteKey(), note, pictures, gone);
+    await saveNote(await notesDisk(), key, note, pictures, gone);
   } catch (e) {
     say('ذخیره نشد. جای خالیِ دستگاه را نگاه کن و دوباره بزن.', { warn: true });
     throw e;
   }
-  notes.set([note, ...notes.get().filter((n) => n.id !== note.id)].sort((a, b) => b.at - a.at));
+  if (key === noteKey()) notes.set([note, ...notes.get().filter((n) => n.id !== note.id)].sort((a, b) => b.at - a.at));
 }
 
 export const pictureNow = async (id: string): Promise<Bytes | null> => pictureOf(await notesDisk(), noteKey(), id);
@@ -54,6 +56,6 @@ export async function dropNote(note: Note): Promise<Map<string, Bytes>> {
   return pictures;
 }
 
-export async function markGiven(which: readonly Note[]): Promise<void> {
-  for (const note of which) await keepNote({ ...note, given: Date.now() }, new Map());
+export async function markGiven(which: readonly Note[], key = noteKey()): Promise<void> {
+  for (const note of which) await keepNote({ ...note, given: Date.now() }, new Map(), [], key);
 }

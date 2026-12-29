@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { type Account, type Feed, MISC_ID, type Txn } from '../src/core/model.ts';
 import { balances } from '../src/core/ledger.ts';
 import { addDays } from '../src/core/shamsi.ts';
-import { cameFrom, entriesOf, type Found, keyOf, learn, read, type Reading, sortOut, split, toldOf, wordBefore } from '../src/core/sms.ts';
+import { cameFrom, entriesOf, type Found, keyOf, learn, read, type Reading, sortOut, split, toldOf, whenWas, wordBefore } from '../src/core/sms.ts';
 import { NO_HOUR, settled } from '../src/core/typed.ts';
 
 // Every bank, name and number here is made up.
@@ -225,6 +225,14 @@ describe('reading one message', () => {
 });
 
 describe('the day and the time', () => {
+  test('an hour right behind its colon', () => {
+    for (const text of ['ساعت:12:30', '1405/10/08 ساعت:12:30', '10/08 ساعت:12:30', 'زمان:12:30:11', '12:30']) expect([text, read(`خرید: 350,000\n${text}`, TODAY).time]).toEqual([text, '12:30']);
+    expect(read('خرید: 350,000\nساعت:9:05', TODAY).time).toBe('09:05');
+  });
+  test('the day may come first', () => {
+    const day = (text: string) => read(`خرید: 350,000\n${text}`, TODAY).day;
+    expect(['28/12/2026 16:25', '07/10/1405 16:25', '7-10-1405', '1405/10/07', '2026/12/28', '05/10/07'].map(day)).toEqual(Array.from({ length: 6 }, () => '1405-10-07'));
+  });
   const when = (text: string, today = TODAY) => { const { day, time } = read(`خرید 350,000\n${text}`, today); return [day, time]; };
 
   test('are read in every way they are written', () => {
@@ -261,6 +269,36 @@ describe('the day and the time', () => {
   test('what cannot be a day stays a number', () => {
     const r = read('خرید 350,000\nحساب:1345-10:20', TODAY);
     expect([r.day, r.time, r.mark]).toEqual([null, '10:20', '1345']);
+  });
+});
+
+describe('a sum in words', () => {
+  test.each([
+    ['خرید ۲ میلیون و ۵۰۰ هزار تومان از فروشگاه نمونه', 25_000_000], ['برداشت 1 میلیون و 250 هزار تومان', 12_500_000], ['واریز 1 میلیارد و 200 میلیون ریال', 1_200_000_000],
+    ['واریز 1 میلیارد و 200 میلیون و 300 هزار ریال', 1_200_300_000], ['خرید 350 هزار تومان', 3_500_000], ['خرید ۲٫۵ میلیون تومان', 25_000_000],
+  ])('%s', (text, amount) => expect(read(text, TODAY).amount).toBe(amount));
+  test('with what is left behind it', () => {
+    const text = 'کیف فرضی\nخرید ۲ میلیون و ۵۰۰ هزار تومان از فروشگاه نمونه\nموجودی: ۶ میلیون و ۵۰۰ هزار تومان';
+    expect(read(text, TODAY)).toMatchObject({ way: 'out', amount: 25_000_000, balance: 65_000_000 });
+    expect(read(text, TODAY).spots).toHaveLength(2);
+  });
+});
+
+describe('letters that only stretch or cover something', () => {
+  test('a stretched word is still that word', () => {
+    expect(read('بـانک نمونه\nبرداشـت: 350,000\nمانـده: 900,000', TODAY)).toMatchObject({ way: 'out', amount: 350_000, balance: 900_000, brand: 'بانک نمونه' });
+    expect(split('رمـز خرید شما: 845120\nمبلغ: 350,000 ریال')).toMatchObject({ messages: [], secrets: 1 });
+  });
+  test('the covered digits of a card may be written as letters', () => {
+    const [a, b] = ['2211', '9034'].map((end) => `بانک نمونه\nخرید: 350,000 ریال\nکارت: 6104XXXXXXXX${end}`) as [string, string];
+    expect(read(a, TODAY)).toMatchObject({ amount: 350_000, mark: '6104********2211' });
+    expect(sort(b, [feedFrom(a)])).toMatchObject({ fresh: [], unknown: [{ reading: { mark: '6104********9034' } }] });
+    expect(sort(a.replace('XXXXXXXX', '••••••••'), [feedFrom(a)]).fresh).toHaveLength(1);
+  });
+  test('the name under which a message is known does not change with it', () => {
+    expect(keyOf('رمـز 6104XXXX2211')).toBe(keyOf('رمـز  6104XXXX2211'));
+    expect(keyOf('رمـز')).not.toBe(keyOf('رمز'));
+    expect(keyOf('6104XXXX2211')).not.toBe(keyOf('6104****2211'));
   });
 });
 
@@ -314,6 +352,19 @@ describe('several messages', () => {
         way: null, amount: null, balance: null, mark: null, fee: false, day: null, time: null, spots: [], at: { amount: null, balance: null, mark: null }, brand: null, frame: '',
       });
     }
+  });
+});
+
+describe('two messages in one text, without a mark between them', () => {
+  const one = 'بانک نمونه\nبرداشت: 2,000,000\nمانده: 98,000,000\n1405/10/05-12:30';
+  const two = 'بانک نمونه\nبرداشت: 3,000,000\nمانده: 95,000,000\n1405/10/05-13:30';
+  test('are two, with the same names as when they come alone', () => {
+    expect(split(`${one}\n${two}`).messages).toEqual([one, two]);
+    expect(split(`${one}\n\n${two}\n`).messages).toEqual([one, two]);
+    expect(sort(`${one}\n${two}`, [feedFrom(one)]).fresh.map((f) => [f.key, f.reading.amount])).toEqual([[keyOf(one), 2_000_000], [keyOf(two), 3_000_000]]);
+  });
+  test('the name of the bank at the top and at the bottom makes no two of one', () => {
+    for (const text of [`${one}\nبانک نمونه`, 'برداشت: 2,000,000\nبرداشت: 2,000,000', `مانده: 5,000,000\nمانده: 5,000,000`]) expect(split(text).messages).toEqual([text]);
   });
 });
 
@@ -486,6 +537,71 @@ describe('learning from the user', () => {
     const shape = learn('مشترک 5521\nخرید 350,000', { amount: 1, balance: null, mark: 0, way: 'out' });
     expect(read('مشترک 5521\nخرید 90,000', TODAY).mark).toBe(null);
     expect(read('مشترک 5521\nخرید 90,000', TODAY, shape)).toMatchObject({ mark: '5521', amount: 90_000 });
+  });
+});
+
+describe('what was learned from one message, and a number that means something else in the next one', () => {
+  const taught = (text: string, amount: number, way: 'in' | 'out' = 'out'): Feed => feedFrom(text, { shape: learn(text, { amount, balance: null, mark: null, way }) });
+  test.each([
+    ['a fee behind the amount', 'بانک نمونه\nمبلغ خرید: 3,150,000\nکارمزد خرید: 6,000\n12:30'], ['a code', 'بانک نمونه\nکد خرید: 915027\nمبلغ: 3,150,000 ریال\n12:30'],
+    ['a limit', 'بانک نمونه\nخرید: 3,150,000\nسقف خرید: 100,000,000\n12:30'],
+  ])('%s', (_, next) => {
+    const feed = taught('بانک نمونه\nخرید: 480,000', 0);
+    expect(sort(next, [feed])).toMatchObject({ fresh: [{ reading: { way: 'out', amount: 3_150_000 } }] });
+  });
+  test('unless that is what the user has shown', () => {
+    const feed = taught('بانک نمونه\nکارمزد خرید: 6,000\nخرید: 480,000', 0);
+    expect(sort('بانک نمونه\nکارمزد خرید: 7,000\nخرید: 590,000', [feed])).toMatchObject({ fresh: [{ reading: { amount: 7_000 } }] });
+  });
+  test('a word that goes on with the ending of another person says something else', () => {
+    const feed = taught('کیف فرضی\nنیما فرضی 60,000 تومان برایت فرستاد', 0, 'in');
+    expect(sort('کیف فرضی\nسحر فرضی 90,000 تومان برایت فرستاد', [feed])).toMatchObject({ fresh: [{ reading: { way: 'in' } }] });
+    for (const next of ['60,000 تومان به سحر فرضی فرستادی', '60,000 تومان برای سحر فرضی فرستاده شد', '60,000 تومان به سحر فرضی فرستادید']) {
+      expect(sort(`کیف فرضی\n${next}`, [feed])).toMatchObject({ fresh: [], unknown: [{ reading: { amount: 600_000, way: null } }] });
+    }
+  });
+});
+
+describe('a message of a known sender that may not tell that money moved', () => {
+  const [feed] = [feedFrom('بانک نمونه\nخرید: 480,000 ریال\nمانده: 9,000,000\n1405/10/05-12:30')];
+  test.each([
+    ['an offer', 'بانک نمونه\nتسهیلات 200,000,000 ریالی را همین امروز دریافت کنید'], ['something that comes later', 'بانک نمونه\nقسط ماه آینده: 8,000,000 ریال'],
+    ['a prize', 'بانک نمونه\nدر قرعه کشی 50,000,000 ریال دریافت کنید'],
+  ])('%s is asked about', (_, text) => expect(sort(text, [feed])).toMatchObject({ fresh: [], unknown: [{ key: keyOf(text) }] }));
+  test.each([
+    ['what is left', 'بانک نمونه\nخرید 700,000 ریال\nمانده 8,300,000 ریال'], ['an hour', 'بانک نمونه\nخرید 700,000 ریال در ساعت 12:30'], ['a sign', 'بانک نمونه\nخرید 700,000-'],
+  ])('one that tells %s is written down', (_, text) => expect(sort(text, [feed]).fresh).toHaveLength(1));
+  test('so is one like the one that was shown', () => {
+    const quiet = feedFrom('بانک نمونه\nخرید: 480,000 ریال');
+    expect(sort('بانک نمونه\nخرید: 700,000 ریال', [quiet]).fresh).toHaveLength(1);
+  });
+});
+
+describe('a purchase that was taken back', () => {
+  const at = (what: string, left: string, time: string): string => `بانک نمونه\n${what}\nحساب: 40015577\nمانده: ${left}\n1405/10/05-${time}`;
+  const file = (...list: string[]): string => list.join('\n###');
+  const feed = feedFrom(at('خرید: 480,000', '9,000,000', '08:00'));
+  const ways = (text: string, txns: Txn[] = []) => sort(text, [feed], txns).fresh.map((f) => f.reading.way);
+  test.each(['ابطال خرید: 512,000', 'لغو خرید: 512,000', 'استرداد خرید: 512,000', 'پرداخت سود: 512,000', 'پرداخت حقوق: 512,000'])('what is left tells that the money came back: %s', (what) => {
+    expect(ways(file(at('خرید: 100,000', '9,000,000', '09:00'), at(what, '9,512,000', '10:00')))).toEqual(['out', 'in']);
+    expect(ways(at(what, '9,512,000', '10:00'), [txn({ sms: ['x'], left: 9_000_000, day: '1405-10-05', time: '09:00' })])).toEqual(['in']);
+    expect(ways(at(what, '9,512,000', '10:00'), [txn({ kind: 'move', accountId: 'two', toId: 'one', sms: ['x'], toLeft: 9_000_000, toAt: '1405-10-05 09:00' })])).toEqual(['in']);
+  });
+  test('a word or a sign that means only one thing is believed', () => {
+    expect(ways(file(at('خرید: 100,000', '9,000,000', '09:00'), at('برداشت: 512,000', '9,512,000', '10:00')))).toEqual(['out', 'out']);
+    expect(ways(file(at('خرید: 100,000', '9,000,000', '09:00'), at('خرید: 512,000-', '9,512,000', '10:00')))).toEqual(['out', 'out']);
+  });
+  test('so is every message when nobody knows what there was before, or in which order they came', () => {
+    expect(ways(at('خرید: 512,000', '9,512,000', '10:00'))).toEqual(['out']);
+    expect(ways(file(at('خرید: 100,000', '9,000,000', '09:00'), at('خرید: 512,000', '8,488,000', '10:00')))).toEqual(['out', 'out']);
+    const same = file(at('خرید: 100,000', '9,000,000', '09:00'), at('واریز: 1,024,000', '10,024,000', '10:00'), at('خرید: 512,000', '9,512,000', '10:00'));
+    expect(ways(same)).toEqual(['out', 'in', 'out']);
+  });
+  test('many of them are read in no time', () => {
+    const text = file(...Array.from({ length: 4_000 }, (_, i) => at(`خرید: ${i + 10},000`, `${900 - (i % 100)},000,000`, `${10 + (i % 10)}:${10 + (i % 50)}`)));
+    const start = performance.now();
+    sort(text, [feed]);
+    expect(performance.now() - start).toBeLessThan(4_000);
   });
 });
 
@@ -692,6 +808,13 @@ describe('what is written down', () => {
     expect(entriesOf(list, [], at).add.map((t) => [t.id, t.day, t.time])).toEqual([
       ['sms-a', '1405-10-03', '09:00'], ['sms-b', '1405-10-05', '13:00'], ['sms-c', '1405-10-05', '13:00'], ['sms-d', TODAY, '10:00'],
     ]);
+  });
+  test('the first of several that say only an hour was on the day that those behind it tell', () => {
+    const list = [got('a', one, 'out', 5, null, '18:30'), got('b', one, 'out', 6, null, '12:15'), got('c', one, 'out', 7, null, '14:00')];
+    const late = { day: TODAY, time: '20:00' };
+    expect(whenWas('a', list, late)).toEqual({ day: '1405-10-07', time: '18:30' });
+    expect(whenWas('b', list, late)).toEqual({ day: TODAY, time: '12:15' });
+    expect(whenWas('x', list, late)).toBeUndefined();
   });
   test('nothing is stored that has no value', () => {
     const { add } = entriesOf([got('a', one, 'out', 5_000_000), got('b', two, 'in', 5_000_000), got('c', one, 'out', 6)], [], at);

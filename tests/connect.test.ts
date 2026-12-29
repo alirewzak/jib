@@ -3,7 +3,7 @@ import { balances, spendingOf } from '../src/core/ledger.ts';
 import { touch } from '../src/core/merge.ts';
 import type { Account, Feed, Rec, Txn } from '../src/core/model.ts';
 import { addDays } from '../src/core/shamsi.ts';
-import { entriesOf, learn, read, type Reading, sortOut, startOf, toldOf } from '../src/core/sms.ts';
+import { entriesOf, idsFor, learn, movedTo, read, type Reading, sortOut, startOf, toldOf } from '../src/core/sms.ts';
 
 // An empty app and the messages of some months: one account after the other is connected. Every bank and number here is made up.
 const at = { day: '1405-10-08', time: '12:00' };
@@ -101,4 +101,50 @@ describe('accounts that are connected from their messages', () => {
       expect([seed, txns.reduce((sum, t) => sum + spendingOf(t), 0)]).toEqual([seed, spent]);
     }
   });
+});
+
+describe('messages that turn out to belong to another account', () => {
+  const M = 1_000_000;
+  const txn = (extra: Partial<Txn>): Txn => ({ id: 'x', type: 'txn', updatedAt: 1, by: 'x', kind: 'out', accountId: 'wrong', amount: 5 * M, day: '1405-10-08', time: '10:00', createdAt: 1, ...extra });
+  const after = (list: Txn[]): Txn[] => {
+    const all = new Map(list.map((t) => [t.id, t]));
+    for (const [t, patch] of movedTo('wrong', 'right', list)) all.set(t.id, touch(t, patch, 'x'));
+    return [...all.values()].filter((t) => !t.deleted);
+  };
+  test('what was before the start of the wrong one is not before the start of the right one', () => {
+    const [first] = after([txn({ id: 'sms-a', sms: ['a'], early: true })]);
+    expect(first).toMatchObject({ accountId: 'right', sms: ['a'] });
+    expect(first!.early).toBeUndefined();
+  });
+  test('what was written there by hand takes its message', () => {
+    const now = after([txn({ id: 'hand', accountId: 'right', time: '10:05', categoryId: 'cat-food' }), txn({ id: 'sms-a', sms: ['a'] }), txn({ id: 'sms-b', sms: ['b'], amount: 7 * M })]);
+    expect(now.map((t) => [t.id, t.accountId, t.sms])).toEqual([['hand', 'right', ['a']], ['sms-b', 'right', ['b']]]);
+  });
+  test('by hand in the wrong account, side by side with its message: those are two', () => {
+    const now = after([txn({ id: 'hand', categoryId: 'cat-food' }), txn({ id: 'sms-a', sms: ['a'] })]);
+    expect(now.map((t) => [t.id, t.accountId])).toEqual([['hand', 'wrong'], ['sms-a', 'right']]);
+  });
+  test('a move between the two stays, and the other end of any other one goes along', () => {
+    const now = after([txn({ id: 'm1', kind: 'move', toId: 'right', sms: ['a'] }), txn({ id: 'm2', kind: 'move', accountId: 'cash', toId: 'wrong', amount: 7 * M, sms: ['b'], toAt: '1405-10-08 10:00' })]);
+    expect(now.map((t) => [t.accountId, t.toId])).toEqual([['wrong', 'right'], ['cash', 'right']]);
+  });
+});
+
+describe('the same bank on two devices', () => {
+  const by = (brand: string | null, mark: string | null, frame = 'f') => idsFor({ brand, mark, frame });
+  test('gives its account and its messages the same names', () => {
+    expect(by('بانک یک', '12345678')).toEqual(by('بانک یک', '12345678'));
+    const ids = [by('بانک یک', '12345678'), by('بانک یک', '12345679'), by('بانک دو', '12345678'), by('بانک یک', null)];
+    expect(new Set(ids.map((x) => x!.account)).size).toBe(4);
+    const [one, two] = [by('بانک یک', '12345678', 'خرید #'), by('بانک یک', '12345678', 'واریز #')];
+    expect(one!.account).toBe(two!.account);
+    expect(one!.feed).not.toBe(two!.feed);
+  });
+  test('which tell nobody what the number of the account is: thousands of them would be called the same', () => {
+    const { account, feed } = by('بانک یک', '12345678')!;
+    expect(account).toMatch(/^acc-[0-9a-z]{4}$/);
+    expect(feed.startsWith(`feed-${account.slice(4)}-`)).toBe(true);
+    expect(feed).toBe(`feed-${account.slice(4)}-${by('بانک نه', '99', 'f')!.feed.slice(-4)}`);
+  });
+  test('without a name or a number there is nothing to go by', () => expect(by(null, null)).toBeNull());
 });

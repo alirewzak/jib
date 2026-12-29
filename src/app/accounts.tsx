@@ -4,12 +4,13 @@ import { balances } from '../core/ledger.ts';
 import { type Account, BANKS, CASH_ID, type Feed } from '../core/model.ts';
 import { type Rial, toman } from '../core/money.ts';
 import { dayLabel, now, sooner } from '../core/shamsi.ts';
-import { toldOf } from '../core/sms.ts';
+import { type Told, toldOf } from '../core/sms.ts';
+import { hasHour } from '../core/typed.ts';
 import { Groups } from './group.tsx';
 import { Title } from './info.tsx';
 import { Icon, Money, MoneyInput, Patch, Secret } from './parts.tsx';
 import { Sheet, useChanged } from './sheet.tsx';
-import { addAccount, change, correctAccount, useData, useStore } from './store.ts';
+import { addAccount, change, correctAccount, type Data, useData, useStore } from './store.ts';
 import { closeSheet, openSheet, say, useSave } from './ui.ts';
 
 export function AccountsPage() {
@@ -52,6 +53,9 @@ export function AccountsPage() {
   );
 }
 
+/** What the bank said last. A number that the user typed in knows better, also when nothing was missing then. */
+export const toldIn = (account: Account, data: Data): Told | null => toldOf(account, [...data.txns, ...data.typed.filter((t) => t.deleted)]);
+
 /** "ملی", then "ملی ۲" for a second account in the same bank. */
 export function nextName(bank: string, taken: readonly string[]): string {
   if (!taken.includes(bank)) return bank;
@@ -87,18 +91,19 @@ function NewAccount() {
 function OldAccount({ account, told }: { account: Account; told: boolean }) {
   const data = useData();
   const today = useStore((s) => s.today);
-  const [written] = useState(() => balances(data.accounts, data.txns).get(account.id)!);
-  /** What the bank said last, when that is why the sheet was opened. */
-  const [bank] = useState(() => (told ? toldOf(account, data.txns) : null));
+  // Something may still be taken back while the sheet is open. What has just been saved stays on it while it leaves.
+  const live = { written: balances(data.accounts, data.txns).get(account.id)!, bank: told ? toldIn(account, data) : null };
+  const [saved, setSaved] = useState<typeof live | null>(null);
+  /** `bank` is what the bank said last, when that is why the sheet was opened. */
+  const { written, bank } = saved ?? live;
   const [name, setName] = useState(account.name);
   /** Nobody types in less than nothing. An account that is below it starts with an empty field. */
-  const [real, setReal] = useState<Rial | null>(() => {
-    const now = bank ? written + bank.bank - bank.book : written;
-    return now < 0 ? null : now;
-  });
+  const start = written + (bank ? bank.bank - bank.book : 0);
+  const [typed, setTyped] = useState<Rial | null>();
+  const real = typed === undefined ? (start < 0 ? null : start) : typed;
   const [mistake, setMistake] = useState(false);
   const [active, setActive] = useState(account.active);
-  const changed = useChanged(name.trim(), real, mistake, active);
+  const changed = useChanged(name.trim(), typed === undefined || typed === start ? null : `${typed}`, mistake, active);
   const used = data.txns.some((t) => t.accountId === account.id || t.toId === account.id);
   const gap = real === null ? 0 : real - written;
   /** Without any account in use nothing could be written down any more. */
@@ -110,10 +115,16 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
     const first = bank && gap ? bank.bank - bank.book : gap;
     const patch: Partial<Account> = { name: name.trim() || account.name, active };
     if (mistake) patch.opening = account.opening + first;
-    const items = [{ by: mistake ? 0 : first, at: bank ? sooner(bank.since, account.openedAt) : now() }, { by: gap - first, at: now() }].filter((x) => x.by);
-    await correctAccount(account, patch, items);
+    /** Not what the bank says, but what stood here already. That ends the question. */
+    const isRight = bank !== null && real !== null && !gap;
+    const items = [{ by: mistake ? 0 : first, at: bank ? sooner(bank.since, account.openedAt) : now() }, { by: gap - first, at: now() }].filter((x, i) => x.by || (i && isRight));
+    setSaved(live);
+    await correctAccount(account, patch, items).catch((e) => {
+      setSaved(null);
+      throw e;
+    });
     say(items.length > 1 ? 'دو موردِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمشان را بگو'
-      : !items[0] ? 'تغییر ذخیره شد' : items[0].by < 0 ? 'یک خرجِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو' : 'یک واریزِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو');
+      : !items[0]?.by ? (isRight ? 'باشد؛ همین عدد درست است' : 'تغییر ذخیره شد') : items[0].by < 0 ? 'یک خرجِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو' : 'یک واریزِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو');
   };
   const feeds = data.feeds.filter((f) => f.accountId === account.id);
   const remove = async (): Promise<void> => {
@@ -129,8 +140,8 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
         <button type="button" className="main" onClick={() => saving(save)}>ذخیره</button>
       </>
     }>
-      {bank && <p className="ask small">آخرین پیامک {dayLabel(bank.day, today)}، ساعتِ {fa(bank.time)} می‌گوید {toman(bank.bank)} تومان مانده بود؛ این‌جا {toman(bank.book)} تومان نوشته شده بود.</p>}
-      <MoneyInput label="الان واقعاً چقدر در این حساب است؟" value={real} onChange={setReal} placeholder={written < 0 ? toman(written) : '۰'} />
+      {bank && <p className="ask small">آخرین پیامک {dayLabel(bank.day, today)}{hasHour(bank) && `، ساعتِ ${fa(bank.time)}`} می‌گوید {toman(bank.bank)} تومان مانده بود؛ این‌جا {toman(bank.book)} تومان نوشته شده بود.</p>}
+      <MoneyInput label="الان واقعاً چقدر در این حساب است؟" value={real} onChange={setTyped} placeholder={written < 0 ? toman(written) : '۰'} />
       {written < 0 && real === null && <p className="hint">این‌جا {toman(-written)} تومان کمتر از صفر نوشته شده. عددِ واقعی را بنویس تا درست شود؛ اگر حساب خالی است، صفر.</p>}
       {gap !== 0 && (
         <fieldset className="why">

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import type { Rec, Txn } from '../src/core/model.ts';
 import { type Disk, openDb, readLocal } from '../src/vault/db.ts';
 import {
-  adoptFile, BadFile, changePass, createVault, loadRecords, makeFile, openFile, openVault, WrongPass,
+  adoptFile, BadFile, changePass, createVault, loadRecords, makeFile, openFile, openVault, saveRecords, WrongPass,
 } from '../src/vault/vault.ts';
 
 const txn = (id: string, extra: Partial<Txn> = {}): Txn => ({
@@ -87,6 +87,13 @@ describe('backup file', () => {
       expect(JSON.parse(await makeFile(other, await openVault(other, 'abcdef'), [])).v).toBe(2);
     }
     for (const v of [0, '1', null]) await expect(openFile(JSON.stringify({ ...file, v }), { vault })).rejects.toMatchObject({ newer: false });
+  });
+
+  test('a row that no page could show is counted, and nothing else is lost with it', async () => {
+    const vault = await createVault(db, 'abcdef', FAST);
+    const bad = [{ ...txn('b'), day: undefined }, { ...txn('c'), amount: '12' }, { ...txn('d'), type: 'other' }, { id: 'e' }] as unknown as Rec[];
+    await saveRecords(db, vault, [txn('a'), ...bad]);
+    expect(await loadRecords(db, vault)).toEqual({ records: [txn('a')], broken: 4 });
   });
 
   test('a large history still fits', async () => {

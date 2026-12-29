@@ -37,6 +37,9 @@ export interface CostDraft {
   /** It was before the balance was typed in. */
   early?: boolean;
   note?: string;
+  categoryId?: string;
+  /** Whether the money went or came, when the user has just said that of something that was already written down. */
+  way?: 'in' | 'out';
 }
 
 /** A cost that several people share: a new one, an old one, or an item that turns out to be one. `naming` goes on asking about nameless items, these first. */
@@ -59,7 +62,10 @@ export type SheetState =
   | { kind: 'guide'; word?: string }
   /** People who share costs. With a cost they are made for that one, and it comes next. */
   | { kind: 'group'; id?: string; cost?: CostStart }
-  | ({ kind: 'cost'; group?: string } & CostStart);
+  | ({ kind: 'cost'; group?: string } & CostStart)
+  /** Of the settings: another passcode, opening with the face, throwing everything away, and the passcode of a file. */
+  | { kind: 'pass' | 'face' | 'wipe' }
+  | { kind: 'file'; text: string };
 
 export const sheet = cell<SheetState | null>(null);
 
@@ -67,7 +73,8 @@ export const sheet = cell<SheetState | null>(null);
 export interface NoteStart { id?: string; place?: string }
 /** It lies above an open sheet and does not take its place, so that nothing that was typed there is lost. */
 export const noting = cell<NoteStart | null>(null);
-const isCovered = (): boolean => sheet.get() !== null || noting.get() !== null;
+/** Whether something lies above the page, where something may be typed. */
+export const isCovered = (): boolean => sheet.get() !== null || noting.get() !== null;
 
 /** `way` is what the button for `undo` says when it does not take something back. */
 export interface ToastState { id: number; text: string; warn: boolean; icon?: string; undo?: () => void; way?: string }
@@ -85,6 +92,11 @@ toast.follow(() => {
   offer = null;
   kept.set(null);
 });
+/** Something else has been said about this item meanwhile. What was typed about it before would now take that away again. */
+export function forgetKept(id: string): void {
+  const was = kept.get();
+  if (was && 'id' in was && was.id === id) toast.set(null);
+}
 export function setUnsaved(which: keyof typeof unsaved, words: string): void {
   unsaved[which] = words;
   // The way back would now throw away what is being typed.

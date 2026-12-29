@@ -6,16 +6,15 @@ import { passLength, samePass } from '../vault/crypto.ts';
 import { canUseFace } from '../vault/face.ts';
 import { BadFile, WrongPass } from '../vault/vault.ts';
 import { Title } from './info.tsx';
-import { Linger } from './linger.tsx';
 import { NotesGroup } from './note.tsx';
 import { Icon, Item } from './parts.tsx';
 import { faceName, giveFile, isApple, isInstalled, takeFile, useInstall } from './platform.ts';
 import {
-  backupText, bringIn, forgetFace, leaveSample, lock, newPass, prepareFace, setPrefs, useStore, wipe,
+  backupText, bringIn, choose, forgetFace, leaveSample, lock, newPass, prepareFace, setPrefs, useStore, wipe,
 } from './store.ts';
 import { Sheet } from './sheet.tsx';
 import { SmsGroup } from './sms.tsx';
-import { say } from './ui.ts';
+import { closeSheet, openSheet, say, type SheetState } from './ui.ts';
 
 const DAY = 86_400_000;
 export const SHORTEST_PASS = 6;
@@ -155,12 +154,22 @@ function WipeSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Of the settings, one that takes a sheet. */
+export function SettingsSheet({ of }: { of: Extract<SheetState, { kind: 'pass' | 'face' | 'wipe' | 'file' }> }) {
+  switch (of.kind) {
+    case 'pass': return <PassSheet onClose={closeSheet} />;
+    case 'face': return <FaceSheet onClose={closeSheet} />;
+    case 'wipe': return <WipeSheet onClose={closeSheet} />;
+    case 'file': return <FilePassSheet text={of.text} onClose={closeSheet} />;
+  }
+}
+
 export const fileProblem = (e: unknown): string =>
   e instanceof WrongPass ? 'رمز درست نیست.'
     : e instanceof BadFile ? (e.newer ? 'این فایل با نسخه‌ی تازه‌ترِ برنامه ساخته شده. اول همین برنامه را به‌روز کن.' : 'این فایل مالِ این برنامه نیست یا ناقص رسیده.')
       : 'فایل باز نشد. یک بارِ دیگر امتحان کن.';
-const newsOf = (r: { added: number; changed: number }): string =>
-  r.added || r.changed ? `${fa(r.added)} چیزِ تازه آمد و ${fa(r.changed)} مورد به‌روز شد` : 'چیزِ تازه‌ای در فایل نبود؛ داده‌ها یکی است';
+const newsOf = (r: { added: number; changed: number; lost: number }): string =>
+  `${r.added || r.changed ? `${fa(r.added)} چیزِ تازه آمد و ${fa(r.changed)} مورد به‌روز شد` : 'چیزِ تازه‌ای در فایل نبود؛ داده‌ها یکی است'}${r.lost ? `؛ ${fa(r.lost)} مورد خراب بود و نیامد` : ''}`;
 
 export const InstallSteps = () => (
   <ol className="how">
@@ -174,12 +183,9 @@ export const InstallSteps = () => (
 
 export function Settings() {
   const { face, prefs, sample, records } = useStore((s) => s);
-  const [open, setOpen] = useState<'pass' | 'face' | 'wipe' | null>(null);
-  const [file, setFile] = useState<string | null>(null);
   const [canFace, setCanFace] = useState(false);
   const [code, setCode] = useState('');
   const install = useInstall();
-  const close = (): void => setOpen(null);
   useEffect(() => void canUseFace().then(setCanFace), []);
   useEffect(() => {
     let stale = false;
@@ -203,8 +209,9 @@ export function Settings() {
     const how = await giveFile(new File([await backupText()], `jib-${now().day}.json`, { type: 'application/json' }));
     if (how === 'again') return say('گوشی قبول نکرد. یک بارِ دیگر «بساز» را بزن.', { warn: true });
     if (how === 'no') return;
-    await setPrefs({ lastBackup: Date.now() });
     say('پشتیبان ساخته شد');
+    // The file is there. When only the day of it cannot be kept, there is nothing to worry about.
+    await setPrefs({ lastBackup: Date.now() }, true).catch(() => {});
   };
   const bring = async (): Promise<void> => {
     const text = await takeFile();
@@ -212,7 +219,7 @@ export function Settings() {
     try {
       say(newsOf(await bringIn(text)));
     } catch (e) {
-      if (e instanceof WrongPass) setFile(text);
+      if (e instanceof WrongPass) openSheet({ kind: 'file', text });
       else say(fileProblem(e), { warn: true });
     }
   };
@@ -247,22 +254,22 @@ export function Settings() {
 
       <div className="column">
         <section className="paper group">
-          <header><Title of="lock">قفل</Title><button type="button" className="link" onClick={lock}>الان قفل کن</button></header>
+          <header><Title of="lock">قفل</Title><button type="button" className="link" onClick={() => lock(true)}>الان قفل کن</button></header>
           {canFace && (
             <Item icon="face" title={`باز شدن با ${faceName}`} note={face ? 'روشن است' : 'به‌جای زدنِ رمز'}>
-              <button type="button" className="plain" onClick={() => (face ? void forgetFace() : setOpen('face'))}>{face ? 'خاموش کن' : 'روشن کن'}</button>
+              <button type="button" className="plain" onClick={() => (face ? void forgetFace() : openSheet({ kind: 'face' }))}>{face ? 'خاموش کن' : 'روشن کن'}</button>
             </Item>
           )}
           <Item icon="clock" title="قفلِ خودکار">
             <span className="pick">
-              <select aria-label="قفلِ خودکار" value={prefs.lockAfter} onChange={(e) => void setPrefs({ lockAfter: Number(e.target.value) })}>
+              <select aria-label="قفلِ خودکار" value={prefs.lockAfter} onChange={(e) => choose({ lockAfter: Number(e.target.value) })}>
                 <option value={0}>همان لحظه</option><option value={1}>بعد از ۱ دقیقه</option><option value={5}>بعد از ۵ دقیقه</option><option value={15}>بعد از ۱۵ دقیقه</option>
               </select>
               <Icon name="next" size={16} />
             </span>
           </Item>
           <Item icon="lock" title="رمز" note="راهِ برگشت ندارد؛ در برنامه‌ی رمزهای گوشی نگهش دار.">
-            <button type="button" className="plain" onClick={() => setOpen('pass')}>عوض کن</button>
+            <button type="button" className="plain" onClick={() => openSheet({ kind: 'pass' })}>عوض کن</button>
           </Item>
         </section>
 
@@ -279,12 +286,9 @@ export function Settings() {
         <section className="paper group">
           <header><Title of="version">درباره</Title></header>
           <Item icon="phone" title={`جیب، نسخه‌ی ${fa(__VERSION__)}`} note="همه‌چیز فقط روی همین دستگاه است. برنامه چیزی به جایی نمی‌فرستد." />
-          <Item icon="trash" title="پاک کردنِ همه‌چیز"><button type="button" className="plain danger" onClick={() => setOpen('wipe')}>پاک کن</button></Item>
+          <Item icon="trash" title="پاک کردنِ همه‌چیز"><button type="button" className="plain danger" onClick={() => openSheet({ kind: 'wipe' })}>پاک کن</button></Item>
         </section>
       </div>
-
-      <Linger of={open}>{(which) => (which === 'pass' ? <PassSheet onClose={close} /> : which === 'face' ? <FaceSheet onClose={close} /> : <WipeSheet onClose={close} />)}</Linger>
-      <Linger of={file}>{(text) => <FilePassSheet text={text} onClose={() => setFile(null)} />}</Linger>
     </div>
   );
 }

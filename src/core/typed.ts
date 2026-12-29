@@ -1,5 +1,5 @@
 import { changeIn, isUnnamed, momentIn } from './ledger.ts';
-import type { Account, Txn } from './model.ts';
+import type { Account, Past, Txn } from './model.ts';
 import type { Rial } from './money.ts';
 import { type Day, minuteOf, type Moment, sooner } from './shamsi.ts';
 
@@ -25,6 +25,8 @@ const madeAt = (t: Item): number => t.createdAt ?? Number.MAX_SAFE_INTEGER;
 
 /** So many minutes the clock of a bank, and the number that somebody has in mind, may be ahead or behind. */
 const AROUND = 30;
+/** What is known for sure to have been there before only has to stand up to the clocks. */
+const CLOCKS = 5;
 
 /** What happened to an account up to a number that was typed in. The last part ends with none. */
 export interface Part<T> { items: T[]; typed: T | null }
@@ -46,7 +48,8 @@ export function partsOf<T extends Item>(id: string, items: readonly T[]): Part<T
     const end = next.length ? Math.min(...next) : Math.max(minute, last) + 1;
     const isBefore = ({ t, minute: m }: (typeof rest)[number]): boolean => {
       if (!t.sms?.length && !t.id.startsWith('sms-')) return m < minute || (m === minute && madeAt(t) < madeAt(c));
-      return madeAt(t) < madeAt(c) ? m <= minute : m < end || (m === end && leftIn(t) === c.left);
+      if (madeAt(t) < madeAt(c)) return m <= minute || (m <= minute + CLOCKS && leftIn(t) !== c.left! + changeIn(t, id));
+      return m < end || (m === end && leftIn(t) === c.left);
     };
     const own = rest.filter(isBefore);
     rest = rest.filter((x) => !isBefore(x));
@@ -96,22 +99,79 @@ export const typedLater = (t: Item, id: string, txns: readonly Txn[]): Item | nu
 
 /** Stands for an hour that nobody said, on a day that is over: behind everything that is known about that day. */
 export const NO_HOUR = '23:59';
-export const hasHour = (t: Pick<Txn, 'time'>): boolean => t.time !== NO_HOUR;
+/** Something may be written right before that as well. */
+export const hasHour = (t: Pick<Txn, 'time'>): boolean => t.time < '23:58';
+
+/**
+ * The difference of that day that nobody has explained yet and that this may be a part of, with the minute before that number was typed
+ * in. One that is just as large goes first.
+ */
+export function gapFor(t: Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'fee'>, day: Day, accounts: readonly Account[], txns: readonly Txn[]): { gap: Txn; at: Moment } | null {
+  const found = accounts.filter((a) => a.id === t.accountId || (t.kind === 'move' && a.id === t.toId)).flatMap((a) => {
+    const by = changeIn(t, a.id);
+    return txns.filter((x) => x.accountId === a.id && x.day === day && !x.deleted && isTyped(x) && isUnnamed(x)).flatMap((gap) => {
+      const [missing, at] = [changeIn(gap, a.id), sooner(gap, a.openedAt)];
+      return at.day === day && at.time !== gap.time && by && Math.sign(missing) === Math.sign(by) && Math.abs(missing) >= Math.abs(by) ? [{ gap, at, exact: missing === by }] : [];
+    });
+  });
+  const best = found.findLast((x) => x.exact) ?? found.at(-1);
+  return best ? { gap: best.gap, at: best.at } : null;
+}
+
+/**
+ * When something was that explains a difference. What was typed in stays true, so whatever the user says about the difference is written
+ * down beside it, right before it unless they know better. Null when it cannot be the reason.
+ */
+export function explained(gap: Txn, said: Pick<Txn, 'kind' | 'accountId' | 'toId' | 'day' | 'time'>, first: string): Moment | null {
+  if (said.accountId !== gap.accountId && !(said.kind === 'move' && said.toId === gap.accountId)) return null;
+  const at = said.day === gap.day && said.time === gap.time ? sooner(gap, first) : { day: said.day, time: said.time };
+  return `${at.day} ${at.time}` < `${gap.day} ${gap.time}` ? at : null;
+}
+
+type Version = Pick<Txn, 'id' | 'type' | 'updatedAt'>;
+/** A record as it is, and as it was before: the newest first. */
+const versionsOf = <R extends Version & { past?: Past[] }>(r: R): R[] => [r, ...(r.past ?? []).map((p) => ({ ...p, id: r.id, type: r.type }) as unknown as R)];
+/** The app stamps something twice when it writes it down. */
+const AT_ONCE = 1_000;
+
+/**
+ * Corrections that the first version of the app wrote down. That one did not keep the number that was typed in. What was written down at
+ * that moment tells it, whatever has been changed since.
+ */
+export function remembered(accounts: readonly Account[], txns: readonly Txn[]): Txn[] {
+  return txns.filter((t) => t.note === GAP_NOTE || t.past?.some((p) => p.note === GAP_NOTE)).flatMap((t): Txn[] => {
+    const all = versionsOf(t);
+    const first = all.at(-1)!;
+    const account = accounts.find((a) => a.id === t.accountId);
+    const isOne = first.note === GAP_NOTE && Math.abs(first.updatedAt - t.createdAt) < AT_ONCE && !all.some((v) => v.left !== undefined);
+    const isSame = (['kind', 'accountId', 'day', 'time'] as const).every((key) => first[key] === t[key]);
+    if (!account || !isOne || !isSame || t.deleted || t.sms?.length || t.shared || t.early) return [];
+    const then = txns.flatMap((x) => (x.id === t.id ? [] : versionsOf(x).filter((v) => v.updatedAt <= t.createdAt).slice(0, 1)));
+    return [{ ...t, left: leftAfter(account, then, first) }];
+  });
+}
 
 /**
  * The hour of something whose hour nobody said. On the day when an account was added it is not before that: whoever means that says
- * so. What can be a part of a difference that nobody has explained yet was before that number was typed in.
+ * so. What can be a part of a difference that nobody has explained yet was before that number was typed in. On the same day only when it
+ * explains all of it, because somebody may as well have bought something else just now.
  */
 export function hourFor(t: Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'fee'>, day: Day, now: Moment, accounts: readonly Account[], txns: readonly Txn[]): string {
   const isOver = day < now.day;
   const own = accounts.filter((a) => a.id === t.accountId || (t.kind === 'move' && a.id === t.toId));
-  for (const a of own) {
-    const by = changeIn(t, a.id);
-    const explains = (gap: Rial): boolean => gap === by || (isOver && Math.sign(gap) === Math.sign(by) && Math.abs(gap) > Math.abs(by));
-    const c = txns.findLast((x) => x.accountId === a.id && x.day === day && !x.deleted && isTyped(x) && isUnnamed(x) && explains(changeIn(x, a.id)));
-    const before = c && sooner(c, a.openedAt);
-    if (before && before.day === day && before.time !== c.time) return before.time;
-  }
+  const part = gapFor(t, day, accounts, txns);
+  if (part && (isOver || changeIn(part.gap, part.gap.accountId) === changeIn(t, part.gap.accountId))) return part.at.time;
   if (isOver) return NO_HOUR;
   return [now.time, ...own.filter((a) => a.openedAt.startsWith(day)).map((a) => a.openedAt.slice(11))].sort().at(-1)!;
+}
+
+/** The same, once the user may have said whether it is a part of a difference of today. As long as nobody has, only all of it is one. */
+export function placed(
+  t: Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'fee'>, day: Day, now: Moment, accounts: readonly Account[], txns: readonly Txn[], said: boolean | null,
+): { time: string; gap: Txn | null; isPart: boolean } {
+  const part = day === now.day ? gapFor(t, day, accounts, txns) : null;
+  if (!part) return { time: hourFor(t, day, now, accounts, txns), gap: null, isPart: false };
+  const { gap, at } = part;
+  const isPart = said ?? changeIn(gap, gap.accountId) === changeIn(t, gap.accountId);
+  return { time: isPart ? at.time : hourFor(t, day, now, accounts, []), gap, isPart };
 }
