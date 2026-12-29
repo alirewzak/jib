@@ -194,6 +194,13 @@ const newer = (a: Txn, b: Txn): number => {
 
 export const sortNewest = (txns: readonly Txn[]): Txn[] => [...txns].sort(newer);
 
+/** About so many of a sorted list, but always whole days, because a day is shown with its sum. */
+export function newestDays(sorted: readonly Txn[], about: number): Txn[] {
+  let end = Math.min(about, sorted.length);
+  while (end > 0 && end < sorted.length && sorted[end]!.day === sorted[end - 1]!.day) end++;
+  return sorted.slice(0, end);
+}
+
 export const isUnnamed = (t: Txn): boolean => !t.shared && ((t.kind === 'out' && !t.categoryId) || (t.kind === 'in' && !t.source));
 
 /** Items that still need a name, oldest first. */

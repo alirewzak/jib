@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { fa, plain } from '../core/digits.ts';
-import { byDay, incomeBy, monthSum, sortNewest, tradeOf } from '../core/ledger.ts';
+import { byDay, incomeBy, monthSum, newestDays, sortNewest, tradeOf } from '../core/ledger.ts';
 import { RESALE_ID, SOURCES, type Txn } from '../core/model.ts';
 import { short, toman } from '../core/money.ts';
 import { type Day, dayLabel, monthLabel, type Month, monthOf } from '../core/shamsi.ts';
@@ -83,6 +83,9 @@ function WhereFrom({ txns, month }: { txns: readonly Txn[]; month: Month }) {
   );
 }
 
+/** So much of what was found is shown at once. A year of items would keep a phone busy for seconds, with every letter. */
+const AT_ONCE = 60;
+
 export function Spending() {
   const data = useData();
   const today = useStore((s) => s.today);
@@ -90,6 +93,7 @@ export function Spending() {
   const [month, setMonth] = useState<Month>(query.get('m') ?? monthOf(today));
   const [view, setView] = useState<View>('list');
   const [search, setSearch] = useState('');
+  const [most, setMost] = useState(AT_ONCE);
   const [finding, setFinding] = useState(false);
   const [picked, setPicked] = useState<Day | null>(null);
   const category = query.get('c');
@@ -97,16 +101,22 @@ export function Spending() {
   const wide = useWide();
 
   const words = plain(search).split(' ').filter(Boolean);
-  const matches = (t: Txn): boolean => {
-    const { title, sub } = describe(t, data);
-    const text = plain(`${title} ${sub} ${toman(worthOf(t))} ${toman(t.amount)}`.replaceAll('٬', ''));
-    return words.every((w) => text.includes(w));
-  };
   const own = data.txns.filter((t) => (onlyIn ? t.kind === 'in' && t.source !== 'refund' && !t.shared : !category || t.categoryId === category));
+  const searching = words.length > 0;
+  /** Everything that is said about each item, once for a whole search. */
+  const texts = useMemo(() => new Map((searching ? data.txns : []).map((t) => {
+    const { title, sub } = describe(t, data);
+    return [t, plain(`${title} ${sub} ${toman(worthOf(t))} ${toman(t.amount)}`.replaceAll('٬', ''))];
+  })), [data, searching]);
+  const found = searching ? sortNewest(own.filter((t) => words.every((w) => texts.get(t)!.includes(w)))) : [];
+  const look = (text: string): void => {
+    setSearch(text);
+    setMost(AT_ONCE);
+  };
   const inMonth = own.filter((t) => monthOf(t.day) === month);
   // A search looks at every month, because the user rarely remembers which one it was.
   const calendar = !onlyIn && (wide || (view === 'calendar' && !words.length));
-  const shown = words.length ? own.filter(matches) : picked && calendar ? inMonth.filter((t) => t.day === picked) : inMonth;
+  const shown = words.length ? newestDays(found, most) : picked && calendar ? inMonth.filter((t) => t.day === picked) : inMonth;
   const total = monthSum(own, month);
   const about = onlyIn ? `${short(total.in)} تومان در ${monthLabel(month)} آمد.` : `${short(total.out)} تومان در ${monthLabel(month)} خرج شد.`;
   const trade = category === RESALE_ID ? tradeText(data.txns) : null;
@@ -122,10 +132,10 @@ export function Spending() {
           {!onlyIn && (
             <div className="tools">
               {finding || wide ? (
-                <label className="search"><Icon name="search" size={20} /><input type="search" autoFocus={finding} aria-label="جست‌وجو" placeholder="جست‌وجو در همه‌ی ماه‌ها" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+                <label className="search"><Icon name="search" size={20} /><input type="search" autoFocus={finding} aria-label="جست‌وجو" placeholder="جست‌وجو در همه‌ی ماه‌ها" value={search} onChange={(e) => look(e.target.value)} /></label>
               ) : <Kinds label="نما" value={view} of={VIEWS} onPick={setView} />}
               {!wide && (
-                <button type="button" className="round" aria-label={finding ? 'بستنِ جست‌وجو' : 'جست‌وجو'} onClick={() => { setFinding(!finding); setSearch(''); }}><Icon name={finding ? 'x' : 'search'} /></button>
+                <button type="button" className="round" aria-label={finding ? 'بستنِ جست‌وجو' : 'جست‌وجو'} onClick={() => { setFinding(!finding); look(''); }}><Icon name={finding ? 'x' : 'search'} /></button>
               )}
             </div>
           )}
@@ -143,7 +153,7 @@ export function Spending() {
             </div>
           )}
           {onlyIn && !words.length && <WhereFrom txns={data.txns} month={month} />}
-          {calendar && <Calendar month={month} txns={own} picked={picked} today={today} onPick={(d) => { setPicked(d === picked ? null : d); setSearch(''); }} />}
+          {calendar && <Calendar month={month} txns={own} picked={picked} today={today} onPick={(d) => { setPicked(d === picked ? null : d); look(''); }} />}
         </div>
         <div className="days">
           {shown.length ? <Days txns={shown} data={data} today={today} /> : (
@@ -153,6 +163,7 @@ export function Spending() {
               {calendar && picked && !words.length && <button type="button" className="main" onClick={() => openSheet({ kind: 'entry', day: picked })}>ثبت برای این روز</button>}
             </div>
           )}
+          {found.length > shown.length && <button type="button" className="plain wide" onClick={() => setMost(most + 2 * AT_ONCE)}>{fa(found.length - shown.length)} موردِ قدیمی‌تر را هم نشان بده</button>}
         </div>
       </div>
     </div>

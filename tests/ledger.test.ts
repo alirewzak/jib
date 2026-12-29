@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { Account, Category, Txn } from '../src/core/model.ts';
 import {
   alertFor, balances, budgetOf, byDay, coveredMonths, frequent, guessFor, incomeBy, limitAt, monthSum, pocketOf, sameTimeLastMonth, spentBy, suggestLimits,
-  sortNewest, tradeOf, unnamed,
+  newestDays, sortNewest, tradeOf, unnamed,
 } from '../src/core/ledger.ts';
 import { RESALE_ID } from '../src/core/model.ts';
 
@@ -390,5 +390,23 @@ describe('calendar', () => {
       txn({ day: '1405-09-02', amount: 10 * T }),
     ];
     expect(Object.fromEntries(byDay(list, '1405-10'))).toEqual({ '1405-10-02': { out: 15 * T, in: 80 * T } });
+  });
+});
+
+describe('the newest of many', () => {
+  const list = sortNewest([
+    ...[8, 9, 10].map((h) => txn({ day: '1405-10-08', time: `${String(h).padStart(2, '0')}:00` })),
+    ...[8, 9, 10].map((h) => txn({ day: '1405-10-07', time: `${String(h).padStart(2, '0')}:00` })),
+    txn({ day: '1405-10-01' }),
+  ]);
+  test('never stops in the middle of a day, because the day says its sum', () => {
+    expect(newestDays(list, 3)).toHaveLength(3);
+    expect(newestDays(list, 4)).toHaveLength(6);
+    expect(newestDays(list, 1)).toEqual(list.slice(0, 3));
+  });
+  test('all of them when there are not more than that', () => {
+    expect(newestDays(list, 7)).toEqual(list);
+    expect(newestDays(list, 100)).toEqual(list);
+    expect(newestDays([], 5)).toEqual([]);
   });
 });

@@ -447,6 +447,47 @@ const scenarios = {
     await page.locator('h1', { hasText: 'با سارا و رضا و بقیه' }).waitFor();
   },
 
+  /** What is looked for is found in every month, and however much that is, it is there at once. */
+  async search({ open }) {
+    const app = await open();
+    const { page } = app;
+    await app.tap('اول یک نمونه ببینم');
+    await page.locator('.purse').waitFor();
+    await app.go('spending');
+    const rows = page.locator('.days .row');
+    await rows.first().waitFor();
+    const month = await rows.count();
+    await app.tap('جست‌وجو', true);
+    const field = page.getByRole('searchbox');
+    await field.fill('تاکسی');
+    await page.waitForFunction((n) => document.querySelectorAll('.days .row').length > n, month);
+    assert.ok((await rows.allInnerTexts()).every((text) => text.includes('تاکسی')));
+    // The keyboard of another language writes some letters and all digits in its own way.
+    const taxis = await rows.count();
+    await field.fill('60000 تاكسي');
+    await page.waitForFunction((n) => { const now = document.querySelectorAll('.days .row').length; return now > 0 && now <= n; }, taxis);
+    assert.ok((await rows.allInnerTexts()).every((text) => text.includes('تاکسی') && text.includes('۶۰٬۰۰۰')));
+    await field.fill('چیزی که نیست');
+    await page.getByText('چیزی با این کلمه‌ها پیدا نشد.').waitFor();
+    // Too much to draw at once: the newest first, and the rest with a tap.
+    await field.fill('ا');
+    const more = app.button('قدیمی‌تر');
+    await more.waitFor();
+    const [first, rest] = [await rows.count(), number(await more.innerText())];
+    assert.ok(first >= 60 && first < 75, `${first} at once`);
+    await more.click();
+    await more.waitFor({ state: 'detached' });
+    assert.equal(await rows.count(), first + rest);
+    await field.fill('ان');
+    await page.waitForFunction((n) => document.querySelectorAll('.days .row').length < n, first);
+    await field.fill('ا');
+    await more.waitFor();
+    assert.equal(await rows.count(), first, 'another search starts with all that was shown before');
+    await app.tap('بستنِ جست‌وجو');
+    await more.waitFor({ state: 'detached' });
+    assert.equal(await rows.count(), month);
+  },
+
   /** Closing is seen for a moment. Nothing may get lost in that moment. */
   async sheets({ open }) {
     const app = await open();
