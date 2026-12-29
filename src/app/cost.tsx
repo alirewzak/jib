@@ -190,7 +190,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
           </div>
         )}
       </AmountZone>
-      {!back && <input className="what" aria-label="چی بود؟" placeholder="چی بود؟ مثلاً ناهار" value={note} maxLength={120} enterKeyHint="done" onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />}
+      {!back && <input className="what" aria-label="چی بود؟" placeholder="چی بود؟ ناهار، بنزین…" value={note} maxLength={120} enterKeyHint="done" onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />}
 
       <div className="chips">
         {was ? <Chip icon={group.icon} label="جمع" text={group.name} open={false} onTap={() => go('group', `id=${group.id}`)} /> : chip('group', group.icon, group.name, 'جمع')}
@@ -344,7 +344,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
           {USUAL.map(([n, i]) => <button type="button" key={n} aria-pressed={name === n && icon === i} onClick={() => { setName(n); setIcon(i); }}><Icon name={i} size={20} />{n}</button>)}
         </div>
       )}
-      <label className="field"><span>اسمِ این جمع</span><input value={name} maxLength={40} placeholder="مثلاً سفرِ شمال، یا خالی بگذار" enterKeyHint="done" onChange={(e) => setName(e.target.value)} /></label>
+      <label className="field"><span>اسمِ این جمع</span><input value={name} maxLength={40} placeholder="مثل سفر شمال، یا خالی بگذار" enterKeyHint="done" onChange={(e) => setName(e.target.value)} /></label>
       {icons ? (
         <div className="icons" role="group" aria-label="شکل">
           {(['pizza', ...CATEGORY_ICONS] as const).map((i) => <button type="button" key={i} aria-label={i} aria-pressed={i === icon} onClick={() => setIcon(i)}><Patch icon={i} /></button>)}
@@ -360,7 +360,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
             return (
               <li key={r.key}>
                 {last ? <span className="head" aria-hidden="true"><Icon name="plus" size={20} /></span> : <Head group={shown} id={r.id ?? `new-${r.key}`} />}
-                <input data-row={r.key} aria-label={last ? 'اسمِ نفرِ بعد' : `اسمِ نفرِ ${fa(i + 1)}`} placeholder={last ? (i ? 'نفرِ بعد' : 'مثلاً سارا، رضا، مینا') : ''} value={r.name} maxLength={last ? 200 : LONGEST_NAME} enterKeyHint={last && !r.name ? 'done' : 'next'}
+                <input data-row={r.key} aria-label={last ? 'اسمِ نفرِ بعد' : `اسمِ نفرِ ${fa(i + 1)}`} placeholder={last ? (i ? 'نفر بعد' : 'مثل سارا، رضا، مینا') : ''} value={r.name} maxLength={last ? 200 : LONGEST_NAME} enterKeyHint={last && !r.name ? 'done' : 'next'}
                   onChange={(e) => type(r, e.target.value)} onKeyDown={(e) => {
                     if (e.key !== 'Enter') return;
                     e.preventDefault();

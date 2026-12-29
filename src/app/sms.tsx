@@ -301,7 +301,7 @@ function Paste() {
         <li>برگرد این‌جا و «بچسبان» را بزن.</li>
         <li>بگو مالِ کدام حساب است. از آن به بعد خودم پیامک‌هایش را می‌شناسم.</li>
       </ol>
-      <textarea aria-label="متنِ پیامک" rows={3} placeholder="یا متنِ پیامک را همین‌جا بگذار" value={text} onChange={(e) => setText(e.target.value)} />
+      <textarea aria-label="متنِ پیامک" rows={3} placeholder="یا نوشته‌ی پیامک را همین‌جا بگذار" value={text} onChange={(e) => setText(e.target.value)} />
       <button type="button" className="link" onClick={() => void takeFromFile()}>از فایلِ پیامک‌ها بخوان</button>
     </Sheet>
   );

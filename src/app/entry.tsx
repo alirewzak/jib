@@ -155,7 +155,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
         {(panel === 'note' || panel === 'fee') && (
           <form className="note" onSubmit={(e) => { e.preventDefault(); back(); }}>
             {panel === 'note'
-              ? <input autoFocus aria-label="یادداشت" value={note} maxLength={120} placeholder="مثلاً ناهار با همکارها" onChange={(e) => setNote(e.target.value)} />
+              ? <input autoFocus aria-label="یادداشت" value={note} maxLength={120} placeholder="مثل ناهار با همکارها" onChange={(e) => setNote(e.target.value)} />
               : <TomanField autoFocus aria-label="کارمزد، به تومان" placeholder="کارمزد، به تومان" value={fee} onChange={setFee} />}
             <button type="submit" className="main">تمام</button>
           </form>

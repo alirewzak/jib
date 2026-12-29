@@ -16,7 +16,7 @@ import { closeNote, type NoteStart, openNote, say, useSave } from './ui.ts';
 const KINDS: readonly [Note['kind'], string][] = [['problem', 'مشکل'], ['idea', 'ایده']];
 const PICTURE = { problem: 'bug', idea: 'bulb' } as const;
 const ASK = {
-  problem: { label: 'چه شد؟', like: 'چه کار کردی و چه شد؟\nمثلاً: دکمه‌ی زرد را زدم و صفحه پرید.' },
+  problem: { label: 'چه شد؟', like: 'چه کار کردی و چه شد؟\nنمونه: دکمه‌ی زرد را زدم و صفحه پرید.' },
   idea: { label: 'ایده‌ات چیست؟', like: 'چه چیزی کم است، یا چه چیزی بهتر می‌شود؟' },
 } as const;
 const MOST = 8;

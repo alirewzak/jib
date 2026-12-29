@@ -788,6 +788,8 @@ const scenarios = {
     await page.evaluate(async () => {
       for (let i = 0; i < 2; i++) await new Promise((next) => requestAnimationFrame(next));
       await Promise.all(document.querySelector('.sheet-in').getAnimations().map((a) => a.finished));
+      // Safari says where something in motion is only once per picture, so the last word on it comes with the next one.
+      for (let i = 0; i < 2; i++) await new Promise((next) => requestAnimationFrame(next));
     });
     assert.equal(Math.round(await name.evaluate((el) => el.getBoundingClientRect().bottom)), Math.round(at), 'the field does not come to rest where it was promised');
     await page.keyboard.press('Escape');
@@ -2102,6 +2104,8 @@ function audit() {
     if (size < 11.5) found.push(`tiny text ${size}px: ${el.textContent.trim().slice(0, 30)}`);
     if (el.scrollWidth > el.clientWidth + 1 && style.overflow === 'hidden' && style.textOverflow !== 'ellipsis') found.push(`cut: ${el.textContent.trim().slice(0, 30)}`);
   }
+  // Inside a field some engines place each word alone, by its last sign, and a vowel sign there lifts the whole word off the line.
+  for (const el of scope.querySelectorAll('input, textarea')) if (/[\u064b-\u065f]/.test(el.placeholder)) found.push(`a vowel sign in a hint: ${el.placeholder.slice(0, 40)}`);
   const inView = scope.querySelector('.sheet-body') ?? root;
   // What scrolls is only seen down to the bar, or to the buttons at the end of a sheet, which stand on the keyboard.
   const end = scope.querySelector('.sheet-foot') ?? (inView === root && innerWidth < 900 && document.querySelector('.nav'));
