@@ -274,6 +274,31 @@ describe('several messages', () => {
     const card = 'خرید با رمز پویا کارت 1234 مبلغ 350,000 ریال مانده 900,000 ریال';
     expect(split(card)).toEqual({ messages: [card], secrets: 0 });
   });
+  test('a password is known by every name it goes by', () => {
+    const names = ['کلمه عبور', 'کلمه\u200cی عبور شما', 'گذرواژه', 'گذر واژه یکبار مصرف', 'پسورد', 'کد عبور', 'کد اعتبارسنجی', 'کد اعتبار سنجی شما', 'OTP', 'PIN', 'Your code', 'Login code', 'passcode'];
+    for (const name of names) expect([name, split(`${name}: 735160\nمبلغ خرید: 500,000 ریال\nپذیرنده: کافه آفتاب`).messages]).toEqual([name, []]);
+    // A code that must not be told to anybody is one too, whatever it is called.
+    for (const warning of ['محرمانه', 'این کد را به کسی ندهید', 'لطفاً در اختیار دیگران قرار ندهید', 'به هیچ\u200cکس نگوئید']) {
+      expect([warning, split(`کد تراکنش شما 735160 است.\nمبلغ 500,000 ریال\n${warning}`).messages]).toEqual([warning, []]);
+    }
+  });
+  test('also when the message tells what is left, wherever the password stands', () => {
+    for (const text of [
+      'رمز پویا\n735160\nموجودی: 5,230,000 ریال', 'رمز پویای شما برای خرید از فروشگاه آفتاب: 735160\nمانده: 5,000,000', 'رمز پویا\nمبلغ: 500,000\n735160\nمانده حساب: 5,000,000',
+      '735160\nرمز پویای شما\nمانده حساب: 5,000,000', 'رمز ورود همراه بانک: 735160\nمانده: 5,000,000', 'رمز پویا\nکد: 735160\nمانده: 5,000,000',
+    ]) expect([text, split(text)]).toEqual([text, { messages: [], secrets: 1 }]);
+  });
+  test('but not a day, an hour or the number of something else beside the word for it', () => {
+    for (const text of [
+      'خرید با رمز پویا 1405/10/05 12:11 مبلغ 350,000 ریال مانده 900,000 ریال', 'خرید با رمز پویا-1405/10/05-12:11\nمبلغ 350,000 ریال\nمانده 900,000 ریال',
+      'خرید با رمز دوم از 1234567 مبلغ 350,000 ریال مانده 900,000 ریال', 'خرید با رمز دوم پایانه 445566 مبلغ 350,000 ریال مانده 900,000 ریال',
+      'خرید با رمز پویا: 350,000-\nحساب: 40015577\n051007-12:00\nمانده: 900,000', 'خرید با رمز پویا مبلغ 350000 مانده 900000',
+      // A sign says that the money is gone, also when nobody tells what is left.
+      'خرید با رمز پویا\n350,000-\nحساب: 40015577', 'انتقال: 5,000,000-\nکد: 123456\nکارت *1234',
+      'برداشت: 350,000-\n40015577\nمانده: 900,000\nاطلاعات کارت خود را در اختیار دیگران قرار ندهید',
+      'خرید با رمزینه 350,000 ریال',
+    ]) expect([text, split(text)]).toEqual([text, { messages: [text], secrets: 0 }]);
+  });
   test('nothing of a password comes out of reading it either', () => {
     for (const text of [CODE, WALLET_CODE]) {
       expect(read(text, TODAY)).toEqual({
@@ -568,6 +593,39 @@ describe('sorting what was pasted', () => {
     expect(sort(three, [feedFrom(SIGNED)])).toMatchObject({ fresh: [{ key: keyOf(SIGNED) }], unknown: [], old: 2 });
     expect(sort(three, [])).toMatchObject({ fresh: [], unknown: [{ key: keyOf(SIGNED) }], old: 2 });
     expect(sort(three, [feedFrom(SIGNED)], [txn({ sms: [keyOf(SIGNED)] })])).toMatchObject({ fresh: [], unknown: [], old: 3 });
+  });
+});
+
+describe('a message that the phone writes twice', () => {
+  // One part of the phone takes every message with a balance as it is, another one every message with a password, without its long numbers.
+  const whole = 'بانک نمونه\nخرید با رمز پویا: 350,000-\nحساب: ۴۰۰۱۵۵۷۷\nمانده: 900,000\n051007-12:00';
+  const cut = 'بانک نمونه\nخرید با رمز پویا: 350,000-\nحساب: \nمانده: 900,000\n-12:00';
+  const feeds = [feedFrom(whole), feedFrom(cut)];
+  const keys = (text: string[], txns: Txn[] = [], skipped: string[] = [], known = feeds) => {
+    const { fresh, unknown, old } = sort(text.join('\n###'), known, txns, skipped);
+    return [fresh.map((f) => f.key), unknown.map((f) => f.key), old];
+  };
+
+  test('is one message, whichever of the two comes first, and the whole one is read', () => {
+    expect(keys([whole, cut])).toEqual([[keyOf(whole)], [], 1]);
+    expect(keys([cut, whole])).toEqual([[keyOf(whole)], [], 1]);
+    expect(keys([cut, whole], [], [], [])).toEqual([[], [keyOf(whole)], 1]);
+  });
+  test('also when one of the two came with an earlier file', () => {
+    for (const first of [whole, cut]) {
+      for (const text of [[whole, cut], [cut, whole]]) {
+        expect(keys(text, [txn({ sms: [keyOf(first)] })])).toEqual([[], [], 2]);
+        expect(keys(text, [], [keyOf(first)])).toEqual([[], [], 2]);
+      }
+    }
+    expect(keys([whole], [txn({ sms: [keyOf(cut)] })])).toEqual([[], [], 1]);
+  });
+  test('two messages that differ only in a long number are still two', () => {
+    const second = whole.replace('۴۰۰۱۵۵۷۷', '۴۰۰۱۵۵۸۸');
+    const both = [whole, second].map(keyOf);
+    const known = [feedFrom(whole), feedFrom(second, { accountId: 'two' })];
+    expect(keys([whole, second], [], [], known)).toEqual([both, [], 0]);
+    expect(keys([whole, cut, cut, second], [], [], known)).toEqual([both, [], 2]);
   });
 });
 

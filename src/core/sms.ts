@@ -81,7 +81,8 @@ const TRANSFERS = new RegExp(TRANSFER);
 
 const BALANCE = '(?<!از )(?:باقی ?مانده|مانده|موجودی|قابل برداشت)(?: (?:جدید|فعلی|کل|نهایی|قابل برداشت|حساب|کارت|سپرده|کیف پول|اعتبار|شما|پس از \\S+|بعد از \\S+))*';
 /** Numbers that only name something. */
-const OTHER = `پیگیری|رهگیری|ارجاع|مرجع|سند|پایانه|ترمینال|پذیرنده|کارت ?خوان|شعبه|فیش|سریال|شناسه|تلفن|موبایل|همراه|پشتیبانی|سفارش|شماره چک|چک شماره|شماره قبض|${alone('کد')}`;
+const NAMING = 'پیگیری|رهگیری|ارجاع|مرجع|سند|پایانه|ترمینال|پذیرنده|کارت ?خوان|شعبه|فیش|سریال|شناسه|تلفن|موبایل|همراه|پشتیبانی|سفارش|شماره چک|چک شماره|شماره قبض';
+const OTHER = `${NAMING}|${alone('کد')}`;
 const IS_BALANCE = new RegExp(BALANCE, 'u');
 type Kind = 'balance' | 'other' | 'mark' | 'amount';
 const KEYS = new RegExp(`(?<balance>${BALANCE})|(?<other>${OTHER})|(?<mark>حساب|کارت|سپرده|شماره|شبا)|(?<amount>مبلغ|${STRONG.source.replace(/\?<(in|out)>/g, '?:')}|${PLAIN.source.replace(/\?<(in|out)>/g, '?:')})`, 'gu');
@@ -94,16 +95,33 @@ const wayIn = (re: RegExp, part: string): Way | null => {
 /** What is left, with a sum behind it. "Two minutes are left" is something else. */
 const HAS_BALANCE = new RegExp(`${BALANCE}[^\\d]{0,20}(?:\\d{1,3}(?:[,٬،]\\d{3})+|\\d{5,}|\\d+ ?(?:ریال|تومان)|0(?!\\d))`, 'u');
 
-const CODE = '(?:(?<!\\p{L})(?:رمز(?! ?ارز)|کد (?:تایید|ورود|فعال|یک ?بار|امنیتی|احراز))|otp|one.?time|verification|password)';
-const SECRET = new RegExp(CODE, 'iu');
-/** The password itself, right behind its name. Money is written in groups, or with a unit or a sign. */
-const SHOWN = new RegExp(`${CODE}(?:(?!کارت|حساب|مبلغ|شماره)[^\\d\\n]){0,24}\\d{4,8}(?![\\d,٬،]|\\u200b* ?(?:ریال|تومان|[+\\-−–]))`, 'iu');
-const BARE = new RegExp(`${alone('کد')}(?: شما)? ?:? ?\\d{4,8}(?![\\d,٬،])`, 'u');
+const GROUPED = '\\d{1,3}(?:[,٬،]\\d{3})+';
+/** A sum with a sign right beside it. Only what has already gone or come is written like that. */
+const HAS_SIGN = new RegExp(`(?:^|[\\s:])[+\\-−–]${GROUPED}(?!\\d)|(?<![\\d,٬،])${GROUPED}[+\\-−–](?!\\d)`);
 
-/** One-time passwords are never looked at any further. */
+/** What a password is called. */
+const CODE = '(?:(?<!\\p{L})(?:رمز(?! ?ارز|ینه)|کلمه(?: ی)? عبور|گذر ?واژه|پسورد|کد (?:تایید|ورود|فعال|یک ?بار|امنیتی|احراز|عبور|اعتبار ?سنجی))|\\b(?:otp|pin|(?:your|login|security) code)\\b|one.?time|verification|pass(?:word|code))';
+const SECRET = new RegExp(CODE, 'iu');
+/** "Do not give it to anybody." */
+const WARNS = /محرمانه|(?:به|در اختیار) ?(?:هیچ ?کس|کسی|دیگری|دیگران|سایرین|افراد)[^\n]{0,20}(?:ندهید|نگویید|نگذارید|نکنید|نفرستید)/;
+const BARE = new RegExp(`${alone('کد')}(?: شما)? ?:? ?\\d{4,8}(?![\\d,٬،])`, 'u');
+/** Between the word for a password and a number: what says that the number is something else. */
+const NOT_CODE = new RegExp(`مبلغ|حساب|کارت|سپرده|شماره|شبا|${BALANCE}|(?!همراه ?بانک)(?:${NAMING})|(?:^|\\s)(?:از|به) ?:?$`, 'u');
+
+/** One-time passwords are never looked at any further. A purchase may speak of one too, but then the password itself is not in it. */
 function isSecret(text: string): boolean {
   const s = even(text).replaceAll(UNSEEN, '');
-  return SHOWN.test(s) || (!HAS_BALANCE.test(s) && (SECRET.test(s) || (BARE.test(s) && !STRONG.test(s) && !PLAIN.test(s))));
+  const [named, warned] = [SECRET.test(s), WARNS.test(s)];
+  const moved = HAS_BALANCE.test(s) || HAS_SIGN.test(s);
+  if (!moved && (named || (BARE.test(s) && !STRONG.test(s) && !PLAIN.test(s)))) return true;
+  return (named || warned) && parse(text).tokens.some((t) => {
+    if (!/^\d{4,8}$/.test(t.raw) || t.unit || t.sign) return false;
+    const parts = t.label.split(SECRET);
+    if (parts.length > 1) return !NOT_CODE.test(parts.at(-1)!);
+    if ([...t.label.matchAll(KEYS)].at(-1)?.[0] === 'کد') return true;
+    // Without any word beside it. Four digits may as well be the last ones of a card.
+    return t.kind === null && t.raw.length > 4 && (named || !moved);
+  });
 }
 
 /* ---- Days and times ---- */
@@ -554,6 +572,8 @@ export interface Hint { shop: string; amount: Rial }
 const KIND = /خرید|پرداخت|انتقال|حواله|پایا|ساتنا|تراکنش|عملیات|کارت به کارت|اینترنتی?|[آا]نلاین|وجه|کالا|خدمات|قبض|شارژ/gu;
 const LABELLED = /(?:^|\n)[^\p{L}\d\n]*(?:نام )?(?:فروشگاه|پذیرنده|فروشنده|گیرنده|مقصد|بابت) ?: ?(?<shop>[^\n]+)/u;
 const SPOKEN = /(?:خرید|پرداخت|انتقال)(?: [^\s\d:]+)? (?:از|به) (?!مبلغ|حساب|کارت|شماره)(?<shop>[^\n]+?)(?= ?(?:(?:به |با )?مبلغ|[،؛,:]|\d{1,3}[,٬،]\d|\n|$))/u;
+/** Where the password may begin. A shop can be called "24", but four digits in a row are rather the password than a name. */
+const PRIVATE = new RegExp(`(?: (?:با|و))?[^\\p{L}\\d]*(?:${CODE}|${alone('کد')}|\\d{4})`, 'iu');
 /** The name as it should be seen: Persian letters, and without the one letter that is left of a word that was cut off. */
 const nameOf = (part: string): string => words(part.replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N})]+$/gu, '').replace(/ \p{L}$/u, '');
 
@@ -563,11 +583,11 @@ export function hintOf(text: string): Hint | null {
   const amount = guessAmount(p.tokens.filter((t) => !SECRET.test(t.label)));
   if (!amount) return null;
   const s = even(text);
-  /** Places in the one spelling are the same places in the text as it was written. */
-  const written = (found: RegExpExecArray | null): string | null => found && text.slice(...found.indices!.groups!.shop!);
-  const inWords = (re: RegExp): string | null => written(new RegExp(re.source, 'du').exec(s));
+  /** A place in the one spelling is the same place in the text as it was written. Nothing of the password is ever part of a name. */
+  const nameAt = ([from, to]: readonly [number, number]): string => nameOf(text.slice(from, from + (PRIVATE.exec(s.slice(from, to))?.index ?? to - from)));
+  const inWords = (re: RegExp): readonly [number, number] | undefined => new RegExp(re.source, 'du').exec(s)?.indices!.groups!.shop;
   let end = -1;
-  const ownLine = (): string | undefined => s.split('\n').map((line) => {
+  const ownLine = (): readonly [number, number] | undefined => s.split('\n').map((line) => {
     const from = end + 1;
     end = from + line.length;
     return { line, from, to: end };
@@ -575,8 +595,8 @@ export function hintOf(text: string): Hint | null {
     const plain = words(line);
     const isKnown = p.tokens.some((t) => t.from >= from && t.to <= to && (t === amount || t.kind));
     return !isKnown && plain !== p.brand && !/:/.test(plain) && LETTER.test(plain.replace(KIND, '')) && ![GREETING, SECRET, LATER, IS_BALANCE].some((re) => re.test(plain));
-  }).map(({ from, to }) => text.slice(from, to))[0];
-  const shop = nameOf(inWords(LABELLED) ?? inWords(SPOKEN) ?? ownLine() ?? '');
+  }).map(({ from, to }) => [from, to] as const)[0];
+  const shop = nameAt(inWords(LABELLED) ?? inWords(SPOKEN) ?? ownLine() ?? [0, 0]);
   return /\p{L}{2}/u.test(shop) && shop.length <= 40 ? { shop, amount: amount.worth! * (amount.unit === 'toman' ? 10 : 1) } : null;
 }
 
@@ -621,6 +641,9 @@ export function keyOf(text: string): string {
   b = Math.imul(b ^ (b >>> 16), 2_246_822_507) ^ Math.imul(a ^ (a >>> 13), 3_266_489_909);
   return [a, b].map((n) => (n >>> 0).toString(36).padStart(7, '0')).join('');
 }
+
+/** The key of what is left of a message after the phone has taken its long numbers out. */
+const cutKeyOf = (text: string): string => keyOf(even(text).replace(/\d{5,}/g, ''));
 
 /** A message about money that has to be asked about. */
 export interface Asked {
@@ -700,19 +723,28 @@ export function sortOut(text: string, { feeds, txns, skipped, today }: {
     hints = hints.map((h) => ({ ...h, since: h.since + 1 })).filter((h) => h.amount !== own?.amount && h.since < SOON);
     return own?.shop;
   };
+  const all = piecesOf(text).map((message) => ({ message, secret: isSecret(message), own: keyOf(message), cut: cutKeyOf(message) }));
+  // A message about money that also speaks of a password is written by both parts of the phone: as it is, and without its long numbers.
+  const whole = new Map<string, number>();
+  for (const { secret, own, cut } of all) if (!secret && own !== cut) whole.set(cut, (whole.get(cut) ?? 0) + 1);
   const times = new Map<string, number>();
-  for (const message of piecesOf(text)) {
-    if (isSecret(message)) {
+  for (const { message, secret, own, cut } of all) {
+    if (secret) {
       result.secrets++;
       const hint = hintOf(message);
       if (hint) hints.push({ ...hint, since: 0 });
       continue;
     }
-    const own = keyOf(message);
+    const twins = own === cut ? whole.get(own) ?? 0 : 0;
+    if (twins) {
+      whole.set(own, twins - 1);
+      result.old++;
+      continue;
+    }
     const time = (times.get(own) ?? 0) + 1;
     times.set(own, time);
     const key = time > 1 ? `${own}-${time}` : own;
-    if (known.has(key)) {
+    if (known.has(key) || (own !== cut && known.has(cut))) {
       result.old++;
       shopOf(message);
       continue;

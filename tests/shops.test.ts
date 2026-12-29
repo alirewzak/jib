@@ -54,6 +54,26 @@ describe('what a message with a password says about the purchase', () => {
   ])('nothing from %s', (_, text) => expect(hintOf(text)).toBeNull());
 });
 
+describe('the password never gets into the name of the shop', () => {
+  test.each([
+    ['خرید از کافه آفتاب رمز 735160 مبلغ 500,000 ریال'],
+    ['خرید از کافه آفتاب رمز: 735160 مبلغ 500,000 ریال'],
+    ['خرید از کافه آفتاب با رمز پویا 735160 به مبلغ 500,000 ریال'],
+    ['پذیرنده: کافه آفتاب، رمز پویا: 735160\nمبلغ: 500,000 ریال'],
+    ['فروشگاه: کافه آفتاب - رمز 735160\nمبلغ: 500,000 ریال'],
+    ['پذیرنده: کافه آفتاب (كد تأييد ۷۳۵۱۶۰)\nمبلغ: 500,000 ریال\nرمز پویا'],
+    ['رمز پویا\nمبلغ: 500,000 ریال\nپذیرنده: کافه آفتاب 735160'],
+    ['خرید\nکافه آفتاب 735160\nمبلغ 500,000\nرمز پویا'],
+    ['خرید\nکافه آفتاب ۷۳۵۱\nمبلغ 500,000\nرمز پویا'],
+    ['رمز پویای خرید از کافه آفتاب 735160 است، مبلغ 500,000 ریال'],
+    ['خرید از کافه آفتاب\nمبلغ: 500,000 ریال\nکد 735160'.replace('کد', 'رمز/کد')],
+  ])('%s', (text) => expect(hintOf(text)).toEqual({ shop: 'کافه آفتاب', amount: 500_000 }));
+
+  test('nothing is left when the line begins with it', () => {
+    for (const text of ['پذیرنده: 735160 کافه آفتاب\nمبلغ: 500,000 ریال\nرمز پویا', 'خرید از رمز 735160 مبلغ 500,000 ریال']) expect(JSON.stringify(hintOf(text))).not.toContain('735160');
+  });
+});
+
 describe('the name of a shop finds its purchase', () => {
   test('the one that follows with the same amount', () => {
     expect(shops([code('کافه آفتاب', '500,000'), done('500,000', '12:00')])).toEqual(['کافه آفتاب']);
