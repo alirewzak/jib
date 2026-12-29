@@ -4,11 +4,13 @@ import { AccountSheet, AccountsPage } from './accounts.tsx';
 import { BudgetPage, CategorySheet, LimitsSheet } from './budget.tsx';
 import { EntrySheet, NameSheet } from './entry.tsx';
 import { First, Lock, offer, OfferFace } from './gate.tsx';
+import { GuideSheet } from './guide.tsx';
 import { greeting, Home } from './home.tsx';
 import { comeIn, goAway } from './motion.ts';
 import { Nav } from './nav.tsx';
 import { Linger, Patch, useStay } from './parts.tsx';
 import { Settings } from './settings.tsx';
+import { FeedSheet, JoinedSheet, SmsSheet } from './sms.tsx';
 import { Spending } from './spending.tsx';
 import { boot, leaveSample, useStore, watch } from './store.ts';
 import { openSheet, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
@@ -19,10 +21,14 @@ const PAGES: Record<Page, () => React.JSX.Element> = { home: Home, spending: Spe
 function sheetOf(s: SheetState): React.JSX.Element {
   switch (s.kind) {
     case 'entry': return <EntrySheet id={s.id} day={s.day} />;
-    case 'name': return <NameSheet />;
+    case 'name': return <NameSheet first={s.first} />;
     case 'category': return <CategorySheet id={s.id} month={s.month} />;
-    case 'account': return <AccountSheet id={s.id} />;
+    case 'account': return <AccountSheet id={s.id} told={s.told} />;
     case 'limits': return <LimitsSheet month={s.month} />;
+    case 'sms': return <SmsSheet />;
+    case 'joined': return <JoinedSheet id={s.id} first={s.first} />;
+    case 'feed': return <FeedSheet id={s.id} />;
+    case 'guide': return <GuideSheet of={s.word} />;
   }
 }
 

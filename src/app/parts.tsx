@@ -23,6 +23,11 @@ export function Icon({ name, size = 22 }: { name: string; size?: number }) {
 /** A picture on a drop of coloured glass. The colour belongs to the picture, so it is the same everywhere. */
 export const Patch = ({ icon, size = 21 }: { icon: string; size?: number }) => <span className="patch" data-hue={hueOf(icon)}><Icon name={icon} size={size} /></span>;
 
+/** A row of a settings group. */
+export const Item = ({ icon, title, note, children }: { icon: string; title: string; note?: ReactNode; children?: ReactNode }) => (
+  <div className="item"><Patch icon={icon} /><div><b>{title}</b>{note && <small>{note}</small>}</div>{children}</div>
+);
+
 /** Amounts keep their own direction, so a sign never jumps to the other side. */
 export const Money = ({ rial, plus = false }: { rial: Rial; plus?: boolean }) => (
   <bdi dir="ltr" className="num">{plus ? '+' : ''}{toman(rial)}</bdi>
@@ -221,11 +226,11 @@ export function Amount({ ref, first, value, onChange, onEnter, missed = 0 }: {
 }
 
 /** A few choices in a row; a drop of glass runs to the picked one. A field that is being typed in keeps the focus, and a phone its keyboard. */
-export function Kinds<T extends string>({ label, of, value, onPick }: { label: string; of: readonly (readonly [T, string])[]; value: T; onPick: (value: T) => void }) {
-  const at = Math.max(0, of.findIndex(([id]) => id === value));
+export function Kinds<T extends string>({ label, of, value, onPick }: { label: string; of: readonly (readonly [T, string])[]; value: T | null; onPick: (value: T) => void }) {
+  const at = of.findIndex(([id]) => id === value);
   return (
     <div className="kinds" role="group" aria-label={label} style={{ '--at': at, '--of': of.length } as CSSProperties} onMouseDown={(e) => e.preventDefault()}>
-      <span className="here" aria-hidden="true"><i key={at} /></span>
+      {at >= 0 && <span className="here" aria-hidden="true"><i key={at} /></span>}
       {of.map(([id, name]) => <button type="button" key={id} aria-pressed={id === value} onClick={() => onPick(id)}>{name}</button>)}
     </div>
   );

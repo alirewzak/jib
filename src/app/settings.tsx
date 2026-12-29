@@ -1,15 +1,16 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fa } from '../core/digits.ts';
 import { checkCode } from '../core/merge.ts';
 import { now } from '../core/shamsi.ts';
 import { passLength, samePass } from '../vault/crypto.ts';
 import { canUseFace } from '../vault/face.ts';
 import { BadFile, WrongPass } from '../vault/vault.ts';
-import { Icon, Linger, Patch, Sheet } from './parts.tsx';
+import { Icon, Item, Linger, Sheet } from './parts.tsx';
 import { faceName, giveFile, isApple, isInstalled, takeFile, useInstall } from './platform.ts';
 import {
   backupText, bringIn, forgetFace, leaveSample, lock, newPass, prepareFace, setPrefs, useStore, wipe,
 } from './store.ts';
+import { SmsGroup } from './sms.tsx';
 import { say } from './ui.ts';
 
 const DAY = 86_400_000;
@@ -30,10 +31,6 @@ export const PassName = () => <input className="away" type="text" autoComplete="
 /** What is wrong with a new passcode, in words, or null. */
 export const passProblem = (one: string, two: string): string | null =>
   passLength(one) < SHORTEST_PASS ? `رمز دستِ‌کم ${fa(SHORTEST_PASS)} حرف یا رقم باشد.` : samePass(one, two) ? null : 'تکرارِ رمز با خودش یکی نیست.';
-
-const Item = ({ icon, title, note, children }: { icon: string; title: string; note?: ReactNode; children?: ReactNode }) => (
-  <div className="item"><Patch icon={icon} /><div><b>{title}</b>{note && <small>{note}</small>}</div>{children}</div>
-);
 
 function PassSheet({ onClose }: { onClose: () => void }) {
   const [from, setFrom] = useState('');
@@ -178,6 +175,7 @@ export function Settings() {
         <header className="page-head"><h1>تنظیمات</h1></header>
         <p className="ask small">این‌ها نمونه است و جایی ذخیره نمی‌شود. تنظیمات بعد از شروعِ واقعی می‌آید.</p>
         <button type="button" className="main" onClick={leaveSample}>شروع با عددهای خودم</button>
+        <SmsGroup />
       </div>
     );
   }
@@ -221,6 +219,8 @@ export function Settings() {
           </ol>
         </details>
       </section>
+
+      <SmsGroup />
 
       <section className="paper group">
         <header><h2>قفل</h2><button type="button" className="link" onClick={lock}>الان قفل کن</button></header>

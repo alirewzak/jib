@@ -22,10 +22,19 @@ export function cell<T>(initial: T) {
 
 export type SheetState =
   | { kind: 'entry'; id?: string; day?: Day }
-  | { kind: 'name' }
+  /** Asks what was what: these items first, then whatever else has no name. */
+  | { kind: 'name'; first?: readonly string[] }
   | { kind: 'category'; id?: string; month: Month }
-  | { kind: 'account'; id?: string }
-  | { kind: 'limits'; month: Month };
+  /** With `told` it starts from what the bank said was left. */
+  | { kind: 'account'; id?: string; told?: true }
+  | { kind: 'limits'; month: Month }
+  /** Messages of a bank: one that nobody knows yet, or a place to paste one. */
+  | { kind: 'sms' }
+  /** The messages of this account were just connected, for the first time. */
+  | { kind: 'joined'; id: string; first: readonly string[] }
+  | { kind: 'feed'; id: string }
+  /** How the phone is set up for messages with this word; without one, for what is not finished yet. */
+  | { kind: 'guide'; word?: string };
 
 export const sheet = cell<SheetState | null>(null);
 

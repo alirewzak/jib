@@ -13,7 +13,7 @@ const HUES = {
   cyan: ['wifi', 'swap'],
   pink: ['home-heart', 'cake', 'baby'],
   gold: ['package', 'tag', 'fuel', 'face'],
-  green: ['briefcase', 'wallet', 'check', 'arrow-down'],
+  green: ['briefcase', 'wallet', 'check', 'arrow-down', 'message'],
   slate: ['shapes', 'tools', 'undo', 'clock'],
 } as const satisfies Record<string, readonly IconName[]>;
 

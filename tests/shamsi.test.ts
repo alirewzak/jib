@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
-  addDays, addMonths, dayLabel, daysBetween, monthLabel, monthLen, monthOf, now, toGregorian, toShamsi, weekday, weekdayName,
+  addDays, addMonths, dayLabel, daysBetween, monthLabel, monthLen, monthOf, now, sooner, toGregorian, toShamsi, weekday, weekdayName,
 } from '../src/core/shamsi.ts';
 
 const DAY = 86_400_000;
@@ -81,5 +81,20 @@ describe('labels', () => {
   });
   test('month label', () => {
     expect(monthLabel('1405-10')).toBe('دی ۱۴۰۵');
+  });
+});
+
+describe('sooner', () => {
+  const day = '1405-10-08';
+  test('is one minute earlier', () => {
+    expect(sooner({ day, time: '12:30' }, '1405-10-01 08:00')).toEqual({ day, time: '12:29' });
+    expect(sooner({ day, time: '12:00' }, '1405-10-01 08:00')).toEqual({ day, time: '11:59' });
+  });
+  test('goes back to the day before, also over the end of a month', () => {
+    expect(sooner({ day, time: '00:00' }, '1405-10-01 08:00')).toEqual({ day: '1405-10-07', time: '23:59' });
+    expect(sooner({ day: '1405-10-01', time: '00:00' }, '1405-09-01 08:00')).toEqual({ day: '1405-09-30', time: '23:59' });
+  });
+  test('never goes back to before something began', () => {
+    expect(sooner({ day, time: '12:30' }, `${day} 12:30`)).toEqual({ day, time: '12:30' });
   });
 });

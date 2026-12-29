@@ -56,10 +56,50 @@ export interface Txn extends Base {
   note?: string;
   /** Was already part of the opening balance, so it counts as spending but not against the balance. */
   early?: true;
+  /** Keys of the bank messages this item stands for. In a move, that of the side the money left comes first. */
+  sms?: string[];
+  /** What the bank said was left in the account right after this. */
+  left?: Rial;
+  /** The same for the account a move goes to. */
+  toLeft?: Rial;
   createdAt: number;
 }
 
-export type Rec = Account | Category | Txn;
+/** What is written around a number: enough to find it again in the next message. */
+export interface Place {
+  before: string;
+  after: string;
+  /** How many numbers before it look just the same. */
+  nth?: number;
+}
+
+/** How one sender writes its messages, learned from one where the user showed what is what. */
+export interface Shape {
+  amount: Place;
+  /** Null when the user said that what looks like it is something else. The same for the mark. */
+  balance?: Place | null;
+  mark?: Place | null;
+  /** The numbers are in toman, though nothing beside them says so. */
+  toman?: true;
+  /** Words that tell the direction for this sender. */
+  ways: { words: string; way: 'in' | 'out' }[];
+}
+
+/** A sender whose messages tell what happened to one account. */
+export interface Feed extends Base {
+  type: 'feed';
+  accountId: string;
+  /** The name at the top of its messages. */
+  brand?: string;
+  /** The number that stands for the account in them. */
+  mark?: string;
+  /** The word right before what is left, letter for letter, for the filter of the phone. */
+  word?: string;
+  frame: string;
+  shape?: Shape;
+}
+
+export type Rec = Account | Category | Txn | Feed;
 
 export const CASH_ID = 'acc-cash';
 export const MISC_ID = 'cat-misc';

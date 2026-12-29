@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react';
-import type { Account, Category, Rec, Txn } from '../core/model.ts';
+import type { Account, Category, Feed, Rec, Txn } from '../core/model.ts';
 import { CASH_ID, DEFAULT_CATEGORIES } from '../core/model.ts';
 import { merge, touch } from '../core/merge.ts';
 import type { Rial } from '../core/money.ts';
 import { type Day, now } from '../core/shamsi.ts';
+import type { NewTxn } from '../core/sms.ts';
 import { clearAll, type Disk, openDb, readLocal, writeAll } from '../vault/db.ts';
 import { addFace, hasFace, openWithFace, removeFace } from '../vault/face.ts';
 import {
@@ -22,6 +23,15 @@ export interface Prefs {
   veil: boolean;
   /** How high the number keyboard of this phone was the last time. 0 as long as none was seen. */
   keyboard: number;
+  /** Keys of bank messages the user does not want to be asked about again. */
+  smsSkipped: readonly string[];
+  /** The user does not want to connect messages for now. */
+  smsLater: boolean;
+  /** The step of setting up the phone they are at, and the words of the messages for which that is finished. */
+  guideAt: number;
+  guideDone: readonly string[];
+  /** The phone writes passwords into its file as they are: one step of setting it up went wrong. */
+  codesShown: boolean;
 }
 
 export interface State {
@@ -37,7 +47,7 @@ export interface State {
 }
 
 const EMPTY: ReadonlyMap<string, Rec> = new Map();
-const PREFS: Prefs = { lockAfter: 5, lastBackup: null, lastAccount: null, veil: false, keyboard: 0 };
+const PREFS: Prefs = { lockAfter: 5, lastBackup: null, lastAccount: null, veil: false, keyboard: 0, smsSkipped: [], smsLater: false, guideAt: 0, guideDone: [], codesShown: false };
 
 let state: State = { phase: 'boot', sample: false, records: EMPTY, broken: 0, face: false, prefs: PREFS, today: now().day };
 const listeners = new Set<() => void>();
@@ -58,6 +68,7 @@ export interface Data {
   accounts: Account[];
   categories: Category[];
   txns: Txn[];
+  feeds: Feed[];
 }
 
 const views = new WeakMap<ReadonlyMap<string, Rec>, Data>();
@@ -70,6 +81,7 @@ export function dataOf(records: ReadonlyMap<string, Rec>): Data {
       accounts: live.filter((r) => r.type === 'account').sort(inOrder),
       categories: live.filter((r) => r.type === 'category').sort(inOrder),
       txns: live.filter((r) => r.type === 'txn'),
+      feeds: live.filter((r) => r.type === 'feed'),
     };
     views.set(records, data);
   }
@@ -133,10 +145,25 @@ export async function addTxn(t: Omit<Txn, 'type' | 'id' | 'updatedAt' | 'by' | '
   return record;
 }
 
-export async function addAccount(name: string, opening: Rial): Promise<void> {
+/** An account that is not saved yet. */
+export function newAccount(name: string, opening: Rial, openedAt?: string): Account {
   const at = now();
   const order = 1 + Math.max(0, ...dataOf(state.records).accounts.map((a) => a.order));
-  await save([{ ...stamp(), type: 'account', name, opening, openedAt: `${at.day} ${at.time}`, active: true, order }]);
+  return { ...stamp(), type: 'account', name, opening, openedAt: openedAt ?? `${at.day} ${at.time}`, active: true, order };
+}
+export const addAccount = (name: string, opening: Rial): Promise<void> => save([newAccount(name, opening)]);
+
+/** A connected number that is not saved yet; `old` when it is one that was known before and has shown another side of itself. */
+export const newFeed = (f: Omit<Feed, 'type' | 'id' | 'updatedAt' | 'by'>, old?: Feed): Feed => (old ? touch(old, f, device()) : { ...f, ...stamp(), type: 'feed' });
+
+/** What came out of some bank messages, and what was made for them, saved together or not at all. */
+export async function recordSms(added: readonly NewTxn[], changed: readonly [Txn, Partial<Txn>][], made: readonly Rec[] = []): Promise<void> {
+  const at = Date.now();
+  await save([
+    ...made,
+    ...added.map((t, i): Txn => ({ ...t, type: 'txn', updatedAt: at, by: device(), createdAt: at + i })),
+    ...changed.map(([t, patch]) => touch(t, patch, device())),
+  ]);
 }
 
 export async function addCategory(c: Pick<Category, 'name' | 'icon' | 'essential' | 'limits'>): Promise<void> {
@@ -233,12 +260,15 @@ export async function wipe(): Promise<void> {
   set({ phase: 'first', records: EMPTY, face: false, prefs: PREFS, broken: 0 });
 }
 
+let ownPrefs = PREFS;
 export function showSample(): void {
+  ownPrefs = state.prefs;
   set({ sample: true, phase: 'open', records: new Map(sampleRecords(state.today).map((r) => [r.id, r])) });
 }
 
 export function leaveSample(): void {
-  set({ sample: false, phase: 'first', records: EMPTY });
+  // What was chosen while looking around belongs to the sample.
+  set({ sample: false, phase: 'first', records: EMPTY, prefs: ownPrefs });
 }
 
 channel.onmessage = ({ data }) => {

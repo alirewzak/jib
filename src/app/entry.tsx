@@ -101,9 +101,12 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
     if (!amount) type();
     if (!amount || (kind === 'move' && accountId === toId) || (kind === 'in' && what.source === 'refund' && !what.categoryId)) return setAsked(asked + 1);
     const cost = kind === 'move' ? fee ?? 0 : 0;
+    const to = kind === 'move' ? toId : undefined;
+    // What the bank said was left holds only for that account at that moment.
+    const elsewhere = old && (old.kind !== kind || old.accountId !== accountId || old.toId !== to || old.day !== day || old.time !== time);
     const fields = {
       kind, accountId, amount, day, time,
-      toId: kind === 'move' ? toId : undefined,
+      toId: to,
       fee: cost || undefined,
       note: note.trim() || undefined,
       early: before ? true as const : undefined,
@@ -112,7 +115,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
     };
     saving(async () => {
       if (!old) return recordTxn(fields);
-      await change<Txn>([old, fields]);
+      await change<Txn>([old, { ...fields, ...(elsewhere ? { left: undefined, toLeft: undefined } : {}) }]);
       say('تغییر ذخیره شد');
     });
   };
@@ -205,12 +208,13 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
 
 const placeOf = (accounts: Account[], t: Txn, today: Day): string => `${dayLabel(t.day, today)}، ${fa(t.time)}، ${nameOf(accounts, t.accountId)}`;
 
-/** Asks about the unnamed items one after the other. */
-export function NameSheet() {
+/** Asks about the unnamed items one after the other: those that have just come first, because they are still remembered. */
+export function NameSheet({ first = [] }: { first?: readonly string[] | undefined }) {
   const data = useData();
   const today = useStore((s) => s.today);
   const [skipped, setSkipped] = useState<readonly string[]>([]);
-  const list = unnamed(data.txns).filter((t) => !skipped.includes(t.id));
+  const all = unnamed(data.txns).filter((t) => !skipped.includes(t.id));
+  const list = [...all.filter((t) => first.includes(t.id)), ...all.filter((t) => !first.includes(t.id))];
   const t = list[0];
   if (!t) {
     return (
@@ -220,6 +224,8 @@ export function NameSheet() {
       </Sheet>
     );
   }
+  /** Bought there for the first time: where this one goes, the next ones go by themselves. */
+  const newShop = t.kind === 'out' && t.note && t.sms && !data.txns.some((o) => o.note === t.note && o.categoryId);
   const answer = async (patch: Partial<Txn>): Promise<void> => {
     await change<Txn>([t, patch]);
     if (list.length === 1 && !skipped.length) {
@@ -235,11 +241,12 @@ export function NameSheet() {
       </>
     }>
       <div key={t.id} className="slip receipt">
-        <p className="ask"><b><Money rial={t.amount} /> تومان</b>{t.kind === 'out' ? 'برای چی بود؟' : 'از کجا آمد؟'}</p>
-        <p className="ask-sub">{t.note ? `${t.note}، ` : ''}{placeOf(data.accounts, t, today)}</p>
+        <p className="ask"><b><Money rial={t.amount} /> تومان</b>{t.note && <strong>{t.note}</strong>}{t.kind === 'out' ? 'برای چی بود؟' : 'از کجا آمد؟'}</p>
+        <p className="ask-sub">{placeOf(data.accounts, t, today)}</p>
       </div>
       <Tiles items={t.kind === 'out' ? usableTiles(data) : SOURCES.filter((s) => s.id !== 'refund')}
         onPick={(picked) => void answer(t.kind === 'out' ? { categoryId: picked } : { source: picked as Source })} />
+      {newShop && <p className="hint">خریدهای بعدیِ «{t.note}» را خودم همان‌جا می‌گذارم.</p>}
     </Sheet>
   );
 }

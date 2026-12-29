@@ -1,6 +1,7 @@
 // Uses the built app (`npm run build` first) in Edge, the way a person would.
 // node e2e/run.mjs            every scenario
 // node e2e/run.mjs backup     only the ones named
+// WIDTHS=360,390 node e2e/run.mjs looks     only these sizes
 // All names and numbers here are made up.
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,6 +11,7 @@ import { extname, join } from 'node:path';
 import { chromium } from 'playwright-core';
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+const WIDTHS = (process.env.WIDTHS ?? '').split(',').filter(Boolean).map(Number);
 const PASS = 'made-up-pass';
 const START = '2026-12-28T10:00:00+03:30'; // Monday, 7 Dey 1405
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1';
@@ -857,7 +859,302 @@ const scenarios = {
     await shortcut.sheet.getByText('چی شد؟').waitFor();
   },
 
-  /** Every page at every size: nothing sticks out, text is readable, targets are big enough for a finger. */
+  /** Messages of a bank: shown once what is what, from then on they write themselves down. */
+  async sms({ open }) {
+    const app = await open();
+    const { page } = app;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const copy = (...messages) => page.evaluate((t) => navigator.clipboard.writeText(t), messages.join('\n###'));
+    const spot = (role) => app.sheet.locator(`.spot[data-role="${role}"]`);
+    const fact = (n) => app.sheet.locator('.fact').nth(n);
+    await app.start();
+    assert.equal(await app.pocket(), 20_500_000);
+
+    // A password is never shown, and what is no message of a bank is not asked about.
+    await page.locator('.offer').getByRole('button', { name: 'وصل کن' }).click();
+    await copy('رمز پویا: 834512\nمبلغ: 2,000,000');
+    await app.pick('بچسبان');
+    await app.toast('رمز بود');
+    await copy('سلام، شب ساعت 20:30 می‌بینمت');
+    await app.pick('بچسبان');
+    await app.toast('پیدا نکردم');
+
+    const bought = 'بانک نمونه\nخرید: 2,450,000\nحساب: 40015577\nمانده: 197,550,000\n1405/10/07-10:00';
+    await copy(bought);
+    await app.pick('بچسبان');
+    await app.sheet.getByText('این پیامک را یادم بده').waitFor();
+    assert.equal(await spot('amount').innerText(), '2,450,000');
+    assert.equal(await spot('balance').innerText(), '197,550,000');
+    assert.equal(await spot('mark').innerText(), '40015577');
+    assert.match(await fact(0).innerText(), /۲۴۵٬۰۰۰/);
+    // Which account it is, is never guessed when nothing says so.
+    await app.pick('وصلش کن');
+    await page.getByRole('alert').filter({ hasText: 'کدام حساب' }).waitFor();
+    await app.pick('سامان');
+    await app.pick('وصلش کن');
+    await app.sheet.getByText('پیامک‌های سامان را می‌شناسم').waitFor();
+    await app.pick('بعداً');
+    await app.sheet.getByText('همین یکی مانده').waitFor();
+    await app.pick('خوراکِ خانه');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 20_255_000);
+
+    // The whole file once more, with three new ones and a password among them: only the new ones are written, and at once.
+    const all = [bought, 'بانک نمونه\nبرداشت: 550,000\nحساب: 40015577\nمانده: 197,000,000\n1405/10/07-10:01', 'رمز پویا: \nمبلغ: 2,000,000',
+      'بانک نمونه\nواریز: 3,000,000\nحساب: 40015577\nمانده: 200,000,000\n1405/10/07-10:02'];
+    await copy('', ...all);
+    await page.locator('.read-sms').click();
+    await app.sheet.getByText('۲ مورد مانده').waitFor();
+    await app.pick('رفت‌وآمد');
+    await app.sheet.getByText('همین یکی مانده').waitFor();
+    await app.pick('پدر و خانواده');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 20_500_000);
+    await page.locator('.read-sms').click();
+    await app.toast('از قبل نوشته شده');
+    assert.equal(await app.pocket(), 20_500_000);
+    assert.equal(await page.locator('.notice', { hasText: 'نمی‌خواند' }).count(), 0);
+
+    // One that was thrown away does not come back.
+    await app.go('spending');
+    await page.locator('.row', { hasText: 'رفت‌وآمد' }).click();
+    await app.pick('پاک کن');
+    await app.go('home');
+    await page.locator('.read-sms').click();
+    await app.toast('از قبل نوشته شده');
+    await app.tap('برگردان').catch(() => {});
+    // Now the bank and the app do not agree, and one touch settles it.
+    await page.locator('.notice', { hasText: 'موجودیِ سامان با پیامکِ بانک نمی‌خواند' }).click();
+    await app.sheet.getByText('مانده بود').waitFor();
+    assert.equal(await app.sheet.getByLabel('الان واقعاً چقدر', { exact: false }).first().inputValue(), '۲۰٬۰۰۰٬۰۰۰');
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 20_500_000);
+    await page.locator('.notice', { hasText: 'نمی‌خواند' }).waitFor({ state: 'detached' });
+
+    // Another bank writes in a way that is guessed wrong. Two touches put it right, and the account is made on the way.
+    const odd = 'مشتری گرامی، 3,000,000 از 7,500,000 ریال در 10/07 ساعت 10:03 جابه‌جا شد';
+    await copy('', ...all, odd, 'تبلیغ: 9,000,000 ریال جایزه');
+    await page.locator('.read-sms').click();
+    await app.sheet.getByText('این پیامک را یادم بده').waitFor();
+    assert.equal(await spot('amount').innerText(), '7,500,000');
+    await app.sheet.locator('.spot', { hasText: '3,000,000' }).click();
+    await app.sheet.getByText('این عدد کدام است؟').waitFor();
+    await fact(0).click();
+    assert.equal(await spot('amount').innerText(), '3,000,000');
+    assert.match(await fact(0).innerText(), /۳۰۰٬۰۰۰/);
+    await fact(1).click();
+    await app.sheet.locator('.spot', { hasText: '7,500,000' }).click();
+    assert.match(await fact(1).innerText(), /۷۵۰٬۰۰۰/);
+    await app.pick('وصلش کن');
+    await page.getByRole('alert').filter({ hasText: 'رفت یا آمد' }).waitFor();
+    await app.pick('پول رفت');
+    await app.pick('حسابِ تازه');
+    await app.sheet.getByLabel('اسمِ حساب').fill('بانکِ دوم');
+    await app.pick('وصلش کن');
+    // The next unknown one is no concern of the pocket, and is never asked about again.
+    await app.sheet.locator('.bubble', { hasText: 'جایزه' }).waitFor();
+    await app.pick('لازم نیست');
+    // What has just come is asked first, then what was left from before.
+    await app.sheet.locator('.ask', { hasText: '۳۰۰٬۰۰۰' }).waitFor();
+    await app.pick('لباس');
+    await app.sheet.locator('.ask', { hasText: '۵۵٬۰۰۰' }).waitFor();
+    await app.pick('متفرقه');
+    await app.sheet.waitFor({ state: 'detached' });
+    await app.go('accounts');
+    // What the bank says is left tells what there was before.
+    assert.match(await app.text('.card:has-text("بانکِ دوم")'), /۷۵۰٬۰۰۰/);
+    await app.go('home');
+    await copy(odd.replace('3,000,000', '1,000,000').replace('7,500,000', '6,500,000').replace('10:03', '10:04'), 'تبلیغ: 9,000,000 ریال جایزه');
+    await page.locator('.read-sms').click();
+    await app.sheet.locator('.ask', { hasText: '۱۰۰٬۰۰۰' }).waitFor();
+    await app.pick('لباس');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 20_500_000 + 650_000);
+
+    // All of it is still there after the app was closed, and the text of the messages is nowhere on the device.
+    await page.reload();
+    await app.unlock();
+    await page.locator('.read-sms').waitFor();
+    assert.equal(await app.pocket(), 21_150_000);
+
+    // The wrong account was picked: one touch moves everything, another one takes that back.
+    await app.go('settings');
+    await page.locator('.item', { hasText: 'بانکِ دوم' }).getByRole('button', { name: 'تغییر' }).click();
+    await app.sheet.getByText('۲ مورد').waitFor();
+    await app.pick('سامان');
+    await app.toast('رفت به حسابِ سامان');
+    assert.equal(await page.locator('.item', { hasText: 'بانکِ دوم' }).count(), 0);
+    await app.tap('برگردان');
+    // The messages came cut apart, so the phone is set up, although nobody went through the steps.
+    await page.getByText('راه افتاده', { exact: true }).waitFor();
+    await page.locator('.item', { hasText: 'بانکِ دوم' }).getByRole('button', { name: 'تغییر' }).click();
+    await app.pick('جدا کن');
+    await app.toast('جدا شد');
+    assert.equal(await page.locator('.item', { hasText: 'بانکِ دوم' }).count(), 0);
+    await app.go('home');
+    assert.equal(await app.pocket(), 21_150_000);
+  },
+
+  /** Setting up the phone, one step on each screen. The place is kept, because the user goes back and forth between two apps. */
+  async guide({ open }) {
+    const app = await open();
+    const { page } = app;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const copied = () => page.evaluate(() => navigator.clipboard.readText());
+    const copy = (text) => page.evaluate((t) => navigator.clipboard.writeText(t), text);
+    await app.start();
+    // This bank has a word of its own for what is left.
+    const message = 'بانک نمونه\nخرید: 2,450,000\nحساب: 40015577\nموجودی: 197,550,000\n1405/10/07-10:00';
+    await page.locator('.offer').getByRole('button', { name: 'وصل کن' }).click();
+    await app.sheet.getByLabel('متنِ پیامک').fill(message);
+    await app.pick('همین را بخوان');
+    await app.pick('سامان');
+    await app.pick('وصلش کن');
+    await app.pick('راهش بینداز');
+
+    const title = () => app.sheet.locator('h2').innerText();
+    const [first] = [await title()];
+    await app.pick('انجام شد، بعدی');
+    assert.notEqual(await title(), first);
+    const word = app.sheet.getByRole('button', { name: 'کپیِ موجودی:', exact: true });
+    await word.click();
+    await app.sheet.getByText('کپی شد').waitFor();
+    assert.equal(await copied(), 'موجودی:');
+    await app.pick('انجام شد، بعدی');
+    const third = await title();
+
+    // Closed, and the whole app started again: it goes on where it was.
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+    await page.reload();
+    await app.unlock();
+    await page.locator('.notice', { hasText: 'نیمه‌کاره' }).click();
+    assert.equal(await title(), third);
+    await app.pick('انجام شد، بعدی');
+    for (const text of ['Append to Text File', '###', 'jib.txt']) {
+      await app.sheet.getByRole('button', { name: `کپیِ ${text}`, exact: true }).click();
+      assert.equal(await copied(), text);
+    }
+    await app.pick('قبلی');
+    assert.equal(await title(), third);
+    for (let i = 0; i < 4; i++) await app.pick('انجام شد، بعدی');
+
+    // The app itself looks whether the phone has done it right, and says which step to look at.
+    const look = () => app.pick('اعلان آمد؛ نگاه کن');
+    await copy(message);
+    await look();
+    await page.getByRole('alert').filter({ hasText: 'نبود' }).waitFor();
+    await copy('موجودی: 1000');
+    await look();
+    await page.getByRole('alert').filter({ hasText: 'سه علامتِ' }).waitFor();
+    await copy(`###${message}\n###موجودی: 1000\n###موجودی: ۱۰۰۰`);
+    await look();
+    await app.sheet.getByText('راه افتاد').waitFor();
+    await app.pick('بعداً');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.notice', { hasText: 'نیمه‌کاره' }).count(), 0);
+    // The message of the test is not asked about.
+    await page.locator('.read-sms').click();
+    await app.toast('از قبل نوشته شده');
+    await app.go('settings');
+    await page.getByText('راه افتاده', { exact: true }).waitFor();
+    // Looking at it again does not make it unfinished.
+    await page.locator('.item', { hasText: 'جمع شدنِ خودکار' }).getByRole('button', { name: 'ببین' }).click();
+    assert.equal(await title(), first);
+    await app.pick('انجام شد، بعدی');
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // The same once more for the messages that name the shop. There the phone first takes the password out.
+    const shops = page.locator('.item', { hasText: 'اسمِ فروشگاه' });
+    await shops.getByRole('button', { name: 'راه بینداز' }).click();
+    assert.equal(await title(), first);
+    await app.pick('انجام شد، بعدی');
+    await app.sheet.getByRole('button', { name: 'کپیِ رمز', exact: true }).click();
+    assert.equal(await copied(), 'رمز');
+    for (let i = 0; i < 2; i++) await app.pick('انجام شد، بعدی');
+    for (const text of ['Replace Text', '\\d{5,}']) {
+      await app.sheet.getByRole('button', { name: `کپیِ ${text}`, exact: true }).click();
+      assert.equal(await copied(), text);
+    }
+    // What was copied does what it is for: the password goes, the amount stays.
+    assert.equal('مبلغ 2,450,000\nرمز 834512'.replace(new RegExp(await copied(), 'g'), ''), 'مبلغ 2,450,000\nرمز ');
+    for (let i = 0; i < 3; i++) await app.pick('انجام شد، بعدی');
+    await copy('###موجودی: 1000');
+    await look();
+    await page.getByRole('alert').filter({ hasText: 'پیامِ اول' }).waitFor();
+    await copy('###رمز 123456\n###موجودی: 1000');
+    await look();
+    await page.getByRole('alert').filter({ hasText: 'پاک نشده' }).waitFor();
+    await copy('###رمز 123456\n###موجودی: 1000\n###رمز \n###موجودی: 1000');
+    await look();
+    await app.sheet.getByText('با اسمِ فروشگاهش می‌آید').waitFor();
+    await app.pick('باشد');
+    await shops.getByText('این هم راه افتاده').waitFor();
+  },
+
+  /** A message with a password comes just before its purchase and names the shop. */
+  async shops({ open }) {
+    const app = await open();
+    const { page } = app;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const bought = (amount, left, time) => `بانک نمونه\nخرید: ${amount}-\nحساب: 40015577\nمانده: ${left}\n1405/10/07-${time}`;
+    const code = (shop, amount, password = '') => `بانك نمونه\nخرید\n${shop}\nمبلغ ${amount}\nرمز ${password}`;
+    const file = [];
+    const arrive = async (...messages) => {
+      file.push(...messages);
+      await page.evaluate((t) => navigator.clipboard.writeText(t), file.map((m) => `###${m}\n`).join(''));
+      await page.locator('.read-sms').click();
+    };
+    await app.start();
+    file.push(bought('2,450,000', '197,550,000', '10:00'));
+    await page.locator('.offer').getByRole('button', { name: 'وصل کن' }).click();
+    await app.sheet.getByLabel('متنِ پیامک').fill(file[0]);
+    await app.pick('همین را بخوان');
+    await app.pick('سامان');
+    await app.pick('وصلش کن');
+    await app.pick('بعداً');
+    await app.pick('خوراکِ خانه');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // The first time from this shop: it is asked by name. The phone has written the password down as well, and that is told.
+    await arrive(code('كافه آفتاب', '550,000', '7654321'), bought('550,000', '197,000,000', '10:01'));
+    await app.sheet.locator('.ask strong', { hasText: 'کافه آفتاب' }).waitFor();
+    await app.sheet.getByText('خودم همان‌جا می‌گذارم').waitFor();
+    await app.pick('شام و کافه');
+    await app.sheet.waitFor({ state: 'detached' });
+    const leak = page.locator('.notice', { hasText: 'خودِ رمزها' });
+    await leak.click();
+    await app.sheet.getByText('خودِ رمز را پاک کند').waitFor();
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // From then on nothing is asked: the shop goes where it went before. The phone does it right now, so the notice is gone.
+    await arrive(code('كافه آفتاب', '500,000'), bought('500,000', '196,500,000', '10:02'));
+    await app.toast('شام و کافه ثبت شد');
+    assert.equal(await app.sheet.count(), 0);
+    assert.equal(await leak.count(), 0);
+    assert.equal(await app.pocket(), 20_500_000 - 350_000);
+    await app.go('spending');
+    assert.equal(await page.locator('.row', { hasText: 'کافه آفتاب' }).filter({ hasText: 'شام و کافه' }).count(), 2);
+
+    // Once it was something else: from now on this shop is asked about again.
+    await page.locator('.row', { hasText: 'کافه آفتاب' }).first().click();
+    await app.pick('هدیه');
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    await app.go('home');
+    await arrive(code('كافه آفتاب', '400,000'), bought('400,000', '196,100,000', '10:03'));
+    await app.sheet.locator('.ask strong', { hasText: 'کافه آفتاب' }).waitFor();
+    assert.equal(await app.sheet.getByText('خودم همان‌جا می‌گذارم').count(), 0);
+    await app.pick('شام و کافه');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    await app.go('settings');
+    await page.locator('.item', { hasText: 'اسمِ فروشگاه' }).getByText('این هم راه افتاده').waitFor();
+  },
+
   /** Where the money went: the biggest by name, the others behind one touch, and a sum that runs up when it is first seen. */
   async where({ open }) {
     const app = await open();
@@ -910,9 +1207,11 @@ const scenarios = {
     }));
   },
 
+  /** Every page at every size: nothing sticks out, text is readable, targets are big enough for a finger. */
   async looks({ open }) {
     const pages = ['home', 'spending', 'spending?k=in', 'budget', 'accounts', 'settings'];
-    await Promise.all([[360, 740], [390, 844], [768, 1024], [900, 700], [1440, 900]].map(async ([width, height]) => {
+    const sizes = [[360, 740], [390, 844], [768, 1024], [900, 700], [1440, 900]].filter(([width]) => !WIDTHS.length || WIDTHS.includes(width));
+    await Promise.all(sizes.map(async ([width, height]) => {
       const app = await open({ width, height });
       const { page } = app;
       await app.tap('اول یک نمونه ببینم');
@@ -927,6 +1226,10 @@ const scenarios = {
         await app.go(p);
         await page.waitForTimeout(80);
         await check(p);
+        if (width >= 900) {
+          const heights = await page.locator('.tab').evaluateAll((all) => all.map((t) => t.offsetHeight));
+          assert.ok(heights.every((h) => h >= 40 && h <= 56), `${p} at ${width}: the tabs beside the page are ${heights}px high`);
+        }
         // The name of the open tab does not touch the edge of the drop it lies on, and the drop lies exactly under its tab.
         if (width > 700 || p === 'settings') continue;
         const [room, off] = await page.evaluate(async () => {
@@ -951,6 +1254,61 @@ const scenarios = {
       await app.tap('اسم بگذار');
       await settled();
       await check('naming');
+      await app.pick('فعلاً رد شو');
+      await app.sheet.locator('.ask strong').waitFor();
+      await settled();
+      await check('naming, from a shop');
+      await page.keyboard.press('Escape');
+
+      await page.locator('.offer').getByRole('button', { name: 'وصل کن' }).click();
+      await settled();
+      await check('a message, pasting');
+      await app.sheet.getByLabel('متنِ پیامک').fill('بانک نمونه\nبرداشت: 12,450,000\nحساب: 1002003004005\nمانده: 1,238,610,000\nپیگیری: 77\n1405/10/07-09:42');
+      await app.pick('همین را بخوان');
+      await app.sheet.locator('.facts').waitFor();
+      await settled();
+      await check('a message');
+      await app.sheet.locator('.spot').last().click();
+      await app.pick('حسابِ تازه');
+      await app.pick('وصلش کن');
+      await settled();
+      await check('a message, with something missing');
+      await app.pick('کارتِ خرید');
+      await app.pick('وصلش کن');
+      await app.sheet.getByText('را می‌شناسم').waitFor();
+      await settled();
+      await check('a message, connected');
+      const steps = async (what) => {
+        for (let step = 1; ; step++) {
+          await settled();
+          await check(`${what}, step ${step}`);
+          const next = app.sheet.getByRole('button', { name: 'انجام شد، بعدی' });
+          if (!(await next.count())) return;
+          await next.click();
+        }
+      };
+      await app.pick('راهش بینداز');
+      await steps('the phone');
+      // Not the clipboard itself: all sizes run at the same time, and there is only one.
+      await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'readText', { value: async () => '###مانده: 1000' }));
+      await app.pick('اعلان آمد؛ نگاه کن');
+      await app.sheet.getByText('راه افتاد').waitFor();
+      await settled();
+      await check('the phone works');
+      await app.pick('این را هم راه بینداز');
+      await steps('the phone, for the shops');
+      await page.keyboard.press('Escape');
+      await app.sheet.waitFor({ state: 'detached' });
+      await check('home, connected');
+      await page.locator('.notice', { hasText: 'نمی‌خواند' }).click();
+      await settled();
+      await check('account, told by the bank');
+      await page.keyboard.press('Escape');
+      await app.go('settings');
+      await check('settings, connected');
+      await app.tap('تغییر');
+      await settled();
+      await check('what is connected');
     }));
   },
 };
@@ -1028,8 +1386,17 @@ const site = await serve('dist');
 const browser = await chromium.launch({ channel: 'msedge' });
 const sites = [site];
 let failed = 0;
+/** These copy and paste, and there is only one clipboard: one after the other. */
+const COPYING = ['sms', 'guide', 'shops'];
+let clipboard = Promise.resolve();
 
 async function play(name) {
+  if (!COPYING.includes(name)) return run(name);
+  clipboard = clipboard.then(() => run(name));
+  return clipboard;
+}
+
+async function run(name) {
   const contexts = [];
   const strange = [];
   const open = async ({ width = 390, height = 844, url = site.url, hash = '', prepare, userAgent, reducedMotion = 'no-preference' } = {}) => {

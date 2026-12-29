@@ -55,10 +55,10 @@ export async function giveFile(name: string, text: string): Promise<boolean> {
   return true;
 }
 
-/** Lets the user choose one file and returns its text. */
-export function takeFile(): Promise<string | null> {
+/** Lets the user choose one file and returns its text. With a kind of file given, a phone goes straight to its files and does not offer photos. */
+export function takeFile(accept = ''): Promise<string | null> {
   return new Promise((resolve) => {
-    const input = Object.assign(document.createElement('input'), { type: 'file' });
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept });
     input.onchange = () => void (input.files?.[0]?.text() ?? Promise.resolve(null)).then(resolve);
     input.oncancel = () => resolve(null);
     input.click();

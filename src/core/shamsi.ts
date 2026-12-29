@@ -85,6 +85,13 @@ export function addMonths(month: Month, count: number): Month {
 export const addDays = (day: Day, count: number): Day => dayFrom(numberOf(day) + count);
 export const daysBetween = (from: Day, to: Day): number => numberOf(to) - numberOf(from);
 
+/** One minute earlier, but not before `first`, which is written as `YYYY-MM-DD HH:mm`. */
+export function sooner({ day, time }: { day: Day; time: string }, first: string): { day: Day; time: string } {
+  const minute = Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) - 1;
+  const at = minute < 0 ? { day: addDays(day, -1), time: '23:59' } : { day, time: `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}` };
+  return `${at.day} ${at.time}` < first ? { day, time } : at;
+}
+
 /** Saturday is 0. */
 export const weekday = (day: Day): number => (numberOf(day) + 5) % 7;
 export const weekdayName = (day: Day): string => WEEKDAYS[weekday(day)]!;

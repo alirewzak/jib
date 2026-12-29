@@ -66,6 +66,7 @@ export function sampleRecords(today: Day): Rec[] {
     if (d === 20 && m === addMonths(month, -2)) spend('17:30', 'cat-gift', 480, MAIN);
   }
   add('out', addDays(today, -2), '19:12', 450, CARD, {});
-  add('out', addDays(today, -1), '20:48', 135, CARD, {});
+  // This one knows its shop from the message with the password.
+  add('out', addDays(today, -1), '20:48', 135, CARD, { note: 'کافه‌ی نمونه', sms: ['sample'] });
   return records;
 }

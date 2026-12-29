@@ -1,10 +1,12 @@
 import { type CSSProperties, useState } from 'react';
+import { fa } from '../core/digits.ts';
 import { balances } from '../core/ledger.ts';
-import { type Account, BANKS, CASH_ID } from '../core/model.ts';
+import { type Account, BANKS, CASH_ID, type Feed } from '../core/model.ts';
 import { type Rial, toman } from '../core/money.ts';
-import { now } from '../core/shamsi.ts';
+import { dayLabel, now, sooner } from '../core/shamsi.ts';
+import { toldOf } from '../core/sms.ts';
 import { Icon, Money, MoneyInput, Patch, Secret, Sheet } from './parts.tsx';
-import { addAccount, addTxn, change, useData } from './store.ts';
+import { addAccount, addTxn, change, useData, useStore } from './store.ts';
 import { closeSheet, openSheet, say, useSave } from './ui.ts';
 
 export function AccountsPage() {
@@ -75,11 +77,14 @@ function NewAccount() {
   );
 }
 
-function OldAccount({ account }: { account: Account }) {
+function OldAccount({ account, told }: { account: Account; told: boolean }) {
   const data = useData();
+  const today = useStore((s) => s.today);
   const [written] = useState(() => balances(data.accounts, data.txns).get(account.id)!);
+  /** What the bank said last, when that is why the sheet was opened. */
+  const [bank] = useState(() => (told ? toldOf(account, data.txns) : null));
   const [name, setName] = useState(account.name);
-  const [real, setReal] = useState<Rial | null>(Math.max(0, written));
+  const [real, setReal] = useState<Rial | null>(Math.max(0, bank ? written + bank.bank - bank.book : written));
   const [mistake, setMistake] = useState(false);
   const [active, setActive] = useState(account.active);
   const used = data.txns.some((t) => t.accountId === account.id || t.toId === account.id);
@@ -87,18 +92,21 @@ function OldAccount({ account }: { account: Account }) {
 
   const saving = useSave();
   const save = async (): Promise<void> => {
-    const at = now();
+    // What the bank was missing happened before the message that shows it. The rest has come since then.
+    const first = bank && gap ? bank.bank - bank.book : gap;
     const patch: Partial<Account> = { name: name.trim() || account.name, active };
-    if (gap && mistake) patch.opening = account.opening + gap;
+    if (mistake) patch.opening = account.opening + first;
     await change<Account>([account, patch]);
-    if (gap && !mistake) {
-      await addTxn({ kind: gap < 0 ? 'out' : 'in', accountId: account.id, amount: Math.abs(gap), day: at.day, time: at.time, note: 'فاصله با عددِ واقعی' });
-      say(gap < 0 ? 'یک خرجِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو' : 'یک واریزِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو');
-    } else say('تغییر ذخیره شد');
+    const items = [{ by: mistake ? 0 : first, at: bank ? sooner(bank.since, account.openedAt) : now() }, { by: gap - first, at: now() }].filter((x) => x.by);
+    for (const { by, at } of items) await addTxn({ kind: by < 0 ? 'out' : 'in', accountId: account.id, amount: Math.abs(by), day: at.day, time: at.time, note: 'فاصله با عددِ واقعی' });
+    say(items.length > 1 ? 'دو موردِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمشان را بگو'
+      : !items[0] ? 'تغییر ذخیره شد' : items[0].by < 0 ? 'یک خرجِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو' : 'یک واریزِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو');
   };
+  const feeds = data.feeds.filter((f) => f.accountId === account.id);
   const remove = async (): Promise<void> => {
-    await change<Account>([account, { deleted: true }]);
-    say('حساب پاک شد', { undo: () => void change<Account>([account, { deleted: undefined }]) });
+    const all = (deleted: true | undefined) => [account, ...feeds].map((r): [Account | Feed, Partial<Account | Feed>] => [r, { deleted }]);
+    await change<Account | Feed>(...all(true));
+    say('حساب پاک شد', { undo: () => void change<Account | Feed>(...all(undefined)) });
   };
 
   return (
@@ -108,6 +116,7 @@ function OldAccount({ account }: { account: Account }) {
         <button type="button" className="main" onClick={() => saving(save)}>ذخیره</button>
       </>
     }>
+      {bank && <p className="ask small">آخرین پیامک {dayLabel(bank.day, today)}، ساعتِ {fa(bank.time)} می‌گوید {toman(bank.bank)} تومان مانده بود؛ این‌جا {toman(bank.book)} تومان نوشته شده بود.</p>}
       <MoneyInput label="الان واقعاً چقدر در این حساب است؟" value={real} onChange={setReal} />
       {gap !== 0 && (
         <fieldset className="why">
@@ -123,8 +132,8 @@ function OldAccount({ account }: { account: Account }) {
   );
 }
 
-export function AccountSheet({ id }: { id?: string | undefined }) {
+export function AccountSheet({ id, told = false }: { id?: string | undefined; told?: boolean | undefined }) {
   const account = useData().accounts.find((a) => a.id === id);
-  return account ? <OldAccount account={account} /> : <NewAccount />;
+  return account ? <OldAccount account={account} told={told} /> : <NewAccount />;
 }
 

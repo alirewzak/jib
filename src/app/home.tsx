@@ -8,6 +8,7 @@ import { Jib } from './mascot.tsx';
 import { useRunning } from './motion.ts';
 import { Icon, Level, Money, Patch, Secret, Thread, TxnRow } from './parts.tsx';
 import { Where } from './where.tsx';
+import { Gaps, SmsBox } from './sms.tsx';
 import { type Data, toggleVeil, useData, useStore } from './store.ts';
 import { go, moved, openSheet } from './ui.ts';
 
@@ -154,12 +155,14 @@ export function Home() {
           <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={15} />آمد</span><b><Secret>{short(pocket.in)}</Secret></b></button>
           <button type="button" className="went" onClick={() => go('spending')}><span><Icon name="arrow-up" size={15} />خرج شد</span><b>{short(pocket.out)}</b>{resale > 0 && <small>{short(resale)} برای فروش</small>}</button>
         </div>
+        <SmsBox />
         {broken > 0 && <p className="notice warn"><Icon name="warn" />{fa(broken)} مورد از داده باز نشد. آخرین پشتیبان را از تنظیمات برگردان.</p>}
         {nameless.length > 0 && (
           <button type="button" className="notice" onClick={() => openSheet({ kind: 'name' })}>
             <Patch icon="ask" /><span>{fa(nameless.length)} مورد هنوز اسم ندارد</span><b>اسم بگذار</b>
           </button>
         )}
+        <Gaps />
         {!sample && data.txns.length >= 10 && sinceBackup >= 7 && (
           <button type="button" className="notice" onClick={() => go('settings')}>
             <Patch icon="save" /><span>{prefs.lastBackup ? `آخرین پشتیبان مالِ ${fa(sinceBackup)} روز پیش است` : 'هنوز پشتیبان نگرفته‌ای'}</span><b>بگیر</b>
