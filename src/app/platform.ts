@@ -55,6 +55,19 @@ export async function giveFile(name: string, text: string): Promise<boolean> {
   return true;
 }
 
+/** Hands a text to the user: the share sheet on a phone, the clipboard on a laptop. */
+export async function giveText(text: string): Promise<'shared' | 'copied' | 'no'> {
+  if (isTouch && navigator.canShare?.({ text })) {
+    try {
+      await navigator.share({ text });
+      return 'shared';
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return 'no';
+    }
+  }
+  return navigator.clipboard.writeText(text).then(() => 'copied' as const, () => 'no' as const);
+}
+
 /** Lets the user choose one file and returns its text. With a kind of file given, a phone goes straight to its files and does not offer photos. */
 export function takeFile(accept = ''): Promise<string | null> {
   return new Promise((resolve) => {

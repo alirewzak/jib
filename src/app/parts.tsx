@@ -2,8 +2,8 @@ import { type ComponentProps, createContext, type CSSProperties, type PointerEve
 import { createPortal } from 'react-dom';
 import { fa } from '../core/digits.ts';
 import { TOO_FAST } from '../core/ledger.ts';
-import { type Account, type Category, SOURCES, type Txn } from '../core/model.ts';
-import { retype, type Rial, toman, words } from '../core/money.ts';
+import { type Account, type Category, type Group, ME, SOURCES, type Txn } from '../core/model.ts';
+import { retype, type Rial, short, toman, words } from '../core/money.ts';
 import { addDays, addMonths, type Day, dayLabel, type Month, monthLabel, monthLen, weekday } from '../core/shamsi.ts';
 import { hueOf } from './hues.ts';
 import { makeRoom } from './keyboard.ts';
@@ -225,6 +225,30 @@ export function Amount({ ref, first, value, onChange, onEnter, missed = 0 }: {
   );
 }
 
+/** Nothing costs less than this, so thousands were meant. In rial. */
+const FEW = 100_000;
+
+/** The amount, and below it the same in words, so that an extra or missing zero is seen. `known` is an amount that is not asked about, because it was saved before. */
+export function AmountZone({ known, missed, value, onChange, children, ...rest }: ComponentProps<typeof Amount> & { known?: Rial | undefined; missed: number; children?: ReactNode }) {
+  const [sure, setSure] = useState(known);
+  const few = value > 0 && value < FEW && value !== sure;
+  const meant = value * 1_000;
+  return (
+    <div className="zone">
+      <Amount {...rest} value={value} onChange={onChange} missed={missed} />
+      {few && <button type="button" className="meant" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(meant); setSure(meant); }}>یعنی {short(meant)}؟</button>}
+      {value > 0 && !few && <p className="amount-words">{words(value)}</p>}
+      {!value && missed > 0 && <p className="amount-words warn">اول مبلغ را بزن</p>}
+      {children}
+    </div>
+  );
+}
+
+/** Something about an item that is already filled in, and opens to be changed. */
+export const Chip = ({ icon, label, text, open, onTap }: { icon: string; label: string; text: string; open: boolean; onTap: () => void }) => (
+  <button type="button" className="chip" aria-label={`${label}: ${text}`} aria-expanded={open} onClick={onTap}><Icon name={icon} size={17} /><span>{text}</span></button>
+);
+
 /** A few choices in a row; a drop of glass runs to the picked one. A field that is being typed in keeps the focus, and a phone its keyboard. */
 export function Kinds<T extends string>({ label, of, value, onPick }: { label: string; of: readonly (readonly [T, string])[]; value: T | null; onPick: (value: T) => void }) {
   const at = of.findIndex(([id]) => id === value);
@@ -280,7 +304,25 @@ export const Level = ({ lead }: { lead: number }) => {
 const byId = <T extends { id: string }>(list: readonly T[], id: string | undefined): T | undefined => list.find((x) => x.id === id);
 export const nameOf = (list: readonly (Account | Category)[], id: string | undefined): string => byId(list, id)?.name ?? 'حذف‌شده';
 
+/** How the app calls somebody when it talks to the user. */
+export const calledOf = (group: Group | undefined, id: string | undefined): string => (id === ME ? 'تو' : group?.people.find((p) => p.id === id)?.name ?? '؟');
+
+function describeShared(t: Txn, data: Data): { title: string; sub: string; icon: string } {
+  const { group: id, paid, parts, back } = t.shared!;
+  const group = byId(data.groups, id);
+  const name = group?.name ?? 'دُنگی';
+  const [from, ...more] = Object.keys(paid);
+  const own = t.amount > 0 ? `${toman(t.amount)} دادی` : more.length ? 'بقیه دادند' : `${calledOf(group, from)} داد`;
+  return back
+    ? { title: t.kind === 'in' ? `${calledOf(group, from)} پس داد` : `به ${calledOf(group, Object.keys(parts)[0])} دادی`, sub: `${name}، ${nameOf(data.accounts, t.accountId)}، ${fa(t.time)}`, icon: 'swap' }
+    : { title: t.note || name, sub: [t.note ? name : '', own, fa(t.time)].filter(Boolean).join('، '), icon: group?.icon ?? 'pizza' };
+}
+
+/** What an item is worth to the user: of something that is shared only the own part, whoever paid. */
+export const worthOf = (t: Txn): Rial => (t.shared && !t.shared.back ? t.shared.parts[ME] ?? 0 : t.amount);
+
 export function describe(t: Txn, data: Data): { title: string; sub: string; icon: string } {
+  if (t.shared) return describeShared(t, data);
   const account = nameOf(data.accounts, t.accountId);
   const kind = t.kind === 'move'
     ? { name: `${account} به ${nameOf(data.accounts, t.toId)}`, icon: 'swap' }
@@ -297,10 +339,10 @@ export function describe(t: Txn, data: Data): { title: string; sub: string; icon
 export function TxnRow({ txn, data, today, fresh = false }: { txn: Txn; data: Data; today?: Day; fresh?: boolean }) {
   const { title, sub, icon } = describe(txn, data);
   return (
-    <button type="button" className={`row ${txn.kind}`} data-fresh={fresh || undefined} onClick={() => openSheet({ kind: 'entry', id: txn.id })}>
+    <button type="button" className={`row ${txn.kind}`} data-fresh={fresh || undefined} onClick={() => openSheet({ kind: txn.shared ? 'cost' : 'entry', id: txn.id })}>
       <Patch icon={icon} />
       <span className="row-main"><b>{title}</b><small>{today ? `${dayLabel(txn.day, today)}، ` : ''}{sub}</small></span>
-      <span className="row-end"><Money rial={txn.amount} plus={txn.kind === 'in'} /></span>
+      <span className="row-end"><Money rial={worthOf(txn)} plus={txn.kind === 'in'} /></span>
     </button>
   );
 }
@@ -318,6 +360,8 @@ export function MonthGrid({ month, render }: { month: Month; render: (day: Day, 
 }
 
 export interface Tile { id: string; name: string; icon: string }
+
+export const usableTiles = (data: Data, current?: string): Tile[] => data.categories.filter((c) => !c.hidden || c.id === current);
 
 /** One tap answers the question. `wave` lets the pictures call for that tap once. */
 export function Tiles({ items, picked, wave = false, onPick }: { items: readonly Tile[]; picked?: string | undefined; wave?: boolean; onPick: (id: string) => void }) {

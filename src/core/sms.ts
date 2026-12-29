@@ -587,7 +587,7 @@ const HABIT = 3;
 export function usualOf(shop: string, txns: readonly Txn[], categories: readonly Category[]): string | undefined {
   const plain = (name: string): string => even(name).replace(/[^\p{L}\d]/gu, '');
   const own = plain(shop);
-  const last = sortNewest(txns.filter((t) => t.kind === 'out' && t.categoryId && t.note && plain(t.note) === own)).slice(0, HABIT);
+  const last = sortNewest(txns.filter((t) => t.kind === 'out' && !t.shared && t.categoryId && t.note && plain(t.note) === own)).slice(0, HABIT);
   const id = last[0]?.categoryId;
   return last.every((t) => t.categoryId === id) && categories.some((c) => c.id === id && !c.hidden) ? id : undefined;
 }

@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AccountSheet, AccountsPage } from './accounts.tsx';
 import { BudgetPage, CategorySheet, LimitsSheet } from './budget.tsx';
+import { CostSheet, GroupSheet } from './cost.tsx';
 import { EntrySheet, NameSheet } from './entry.tsx';
 import { First, Lock, offer, OfferFace } from './gate.tsx';
+import { GroupPage } from './group.tsx';
 import { GuideSheet } from './guide.tsx';
 import { greeting, Home } from './home.tsx';
 import { comeIn, goAway } from './motion.ts';
@@ -13,10 +15,10 @@ import { Settings } from './settings.tsx';
 import { FeedSheet, JoinedSheet, SmsSheet } from './sms.tsx';
 import { Spending } from './spending.tsx';
 import { boot, leaveSample, useStore, watch } from './store.ts';
-import { openSheet, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
+import { openNew, openSheet, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
 import { update } from './update.ts';
 
-const PAGES: Record<Page, () => React.JSX.Element> = { home: Home, spending: Spending, budget: BudgetPage, accounts: AccountsPage, settings: Settings };
+const PAGES: Record<Page, () => React.JSX.Element> = { home: Home, spending: Spending, budget: BudgetPage, accounts: AccountsPage, settings: Settings, group: GroupPage };
 
 function sheetOf(s: SheetState): React.JSX.Element {
   switch (s.kind) {
@@ -29,6 +31,8 @@ function sheetOf(s: SheetState): React.JSX.Element {
     case 'joined': return <JoinedSheet id={s.id} first={s.first} />;
     case 'feed': return <FeedSheet id={s.id} />;
     case 'guide': return <GuideSheet of={s.word} />;
+    case 'group': return <GroupSheet id={s.id} cost={s.cost} />;
+    case 'cost': return <CostSheet group={s.group} id={s.id} draft={s.draft} naming={s.naming} />;
   }
 }
 
@@ -78,10 +82,11 @@ function Shell() {
       if (e.ctrlKey || e.metaKey || e.altKey || sheet.get() || (e.target as HTMLElement).matches('input, textarea, select')) return;
       if (!/^[nN+د]$/.test(e.key) && e.code !== 'KeyN') return;
       e.preventDefault();
-      openSheet({ kind: 'entry' });
+      openNew();
     };
     addEventListener('keydown', quick);
-    if (location.hash.includes('add')) openSheet({ kind: 'entry' });
+    // From the picture of the app: a long press on it offers to write something down at once.
+    if (location.hash.endsWith('?add')) openSheet({ kind: 'entry' });
     return () => removeEventListener('keydown', quick);
   }, []);
 

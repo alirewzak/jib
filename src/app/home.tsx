@@ -4,6 +4,7 @@ import { type Budget, budgetOf, coveredMonths, limitAt, monthSum, pocketOf, same
 import { RESALE_ID } from '../core/model.ts';
 import { type Rial, short, toman } from '../core/money.ts';
 import { addMonths, type Day, type Month, monthName, monthOf, shortDay, weekdayName } from '../core/shamsi.ts';
+import { GroupsBox, LentLine } from './group.tsx';
 import { Jib } from './mascot.tsx';
 import { useRunning } from './motion.ts';
 import { Icon, Level, Money, Patch, Secret, Thread, TxnRow } from './parts.tsx';
@@ -154,6 +155,7 @@ export function Home() {
           <p><span>{fromStart ? 'موقعِ شروع داشتی' : `اولِ ${monthName(month)} داشتی`}</span><b><Secret>{short(pocket.before)}</Secret></b></p>
           <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={15} />آمد</span><b><Secret>{short(pocket.in)}</Secret></b></button>
           <button type="button" className="went" onClick={() => go('spending')}><span><Icon name="arrow-up" size={15} />خرج شد</span><b>{short(pocket.out)}</b>{resale > 0 && <small>{short(resale)} برای فروش</small>}</button>
+          <LentLine lent={pocket.lent} />
         </div>
         <SmsBox />
         {broken > 0 && <p className="notice warn"><Icon name="warn" />{fa(broken)} مورد از داده باز نشد. آخرین پشتیبان را از تنظیمات برگردان.</p>}
@@ -169,6 +171,7 @@ export function Home() {
           </button>
         )}
         {budget.limit === null ? <Limits data={data} month={month} /> : <Room budget={budget} month={month} />}
+        <GroupsBox />
       </div>
 
       <div className="home-b">

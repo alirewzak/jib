@@ -5,6 +5,7 @@ import { type Account, BANKS, CASH_ID, type Feed } from '../core/model.ts';
 import { type Rial, toman } from '../core/money.ts';
 import { dayLabel, now, sooner } from '../core/shamsi.ts';
 import { toldOf } from '../core/sms.ts';
+import { Groups } from './group.tsx';
 import { Icon, Money, MoneyInput, Patch, Secret, Sheet } from './parts.tsx';
 import { addAccount, addTxn, change, useData, useStore } from './store.ts';
 import { closeSheet, openSheet, say, useSave } from './ui.ts';
@@ -42,6 +43,7 @@ export function AccountsPage() {
       )}
       <p className="soft">اگر عددی با بانک نمی‌خواند، روی همان کارت بزن و عددِ واقعی را بنویس. چند روز ننوشته باشی هم همین کافی است.</p>
       <div className="buttons"><button type="button" className="plain" onClick={() => openSheet({ kind: 'account' })}><Icon name="plus" size={19} />حسابِ تازه</button></div>
+      <Groups />
     </div>
   );
 }

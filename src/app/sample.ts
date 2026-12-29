@@ -1,14 +1,17 @@
 import type { Account, Category, Rec, Source, Txn } from '../core/model.ts';
-import { CASH_ID, DEFAULT_CATEGORIES, MISC_ID, RESALE_ID } from '../core/model.ts';
+import { CASH_ID, DEFAULT_CATEGORIES, ME, MISC_ID, RESALE_ID } from '../core/model.ts';
 import type { Rial } from '../core/money.ts';
 import { addDays, addMonths, type Day, daysBetween, type Month, monthOf, weekday } from '../core/shamsi.ts';
+import { splitCost } from '../core/split.ts';
 
 const MAIN = 'sample-main';
 const CARD = 'sample-card';
+const NORTH = 'sample-north';
+const CREW = ['سارا', 'رضا', 'مینا', 'امید'].map((name, i) => ({ id: `sample-p${i}`, name }));
 const thousand = 10_000;
 
 const LIMITS: Record<string, number> = {
-  'cat-food': 5_000, 'cat-ride': 1_800, 'cat-cafe': 2_200, 'cat-friends': 2_000, 'cat-family': 1_000, 'cat-health': 800, 'cat-gym': 1_200,
+  'cat-food': 5_000, 'cat-ride': 1_800, 'cat-cafe': 2_200, 'cat-friends': 4_000, 'cat-family': 1_000, 'cat-health': 800, 'cat-gym': 1_200,
   'cat-clothes': 1_500, 'cat-net': 700, 'cat-gift': 500, [MISC_ID]: 600,
 };
 const FOOD = [420, 380, 610, 290, 540, 470, 350, 690, 310, 450];
@@ -65,6 +68,23 @@ export function sampleRecords(today: Day): Rec[] {
     if (d === 5 && m === month) income('18:20', 'sale', 3_600, { note: 'هدفون' });
     if (d === 20 && m === addMonths(month, -2)) spend('17:30', 'cat-gift', 480, MAIN);
   }
+
+  // A journey with four others: some paid, one had an own amount for each, and somebody has already given a part back.
+  const [sara, reza, mina, omid] = CREW.map((p) => p.id) as [string, string, string, string];
+  const everyone = [ME, sara, reza, mina, omid];
+  records.push({ ...base, id: NORTH, type: 'group', name: 'سفرِ شمال', icon: 'plane', people: [{ id: ME, name: 'من' }, ...CREW], createdAt: 1 });
+  const together = (ago: number, time: string, note: string, total: number, payer: string, among = everyone, own: Record<string, number> = {}): void => {
+    const parts = splitCost(total * thousand, among, Object.fromEntries(Object.entries(own).map(([id, amount]) => [id, amount * thousand])))!;
+    const mine = payer === ME;
+    add('out', addDays(today, -ago), time, mine ? total : 0, mine ? MAIN : '', { note, categoryId: 'cat-friends', shared: { group: NORTH, paid: { [payer]: total * thousand }, parts } });
+  };
+  together(6, '07:40', 'بنزین', 900, ME);
+  together(6, '13:30', 'ناهارِ راه', 1_450, sara);
+  together(5, '15:10', 'ویلا، دو شب', 3_500, reza);
+  together(5, '09:20', 'صبحانه', 640, omid, [ME, sara, reza, omid]);
+  together(4, '21:30', 'شام', 2_100, ME, everyone, { [ME]: 350, [sara]: 450, [reza]: 500 });
+  add('out', addDays(today, -3), '12:00', 0, '', { shared: { group: NORTH, paid: { [mina]: 700 * thousand }, parts: { [reza]: 700 * thousand }, back: true } });
+
   add('out', addDays(today, -2), '19:12', 450, CARD, {});
   // This one knows its shop from the message with the password.
   add('out', addDays(today, -1), '20:48', 135, CARD, { note: 'کافه‌ی نمونه', sms: ['sample'] });

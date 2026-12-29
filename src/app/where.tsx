@@ -1,11 +1,12 @@
-import { type CSSProperties, type PointerEvent, type ReactNode, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useRef, useState } from 'react';
 import { fa } from '../core/digits.ts';
 import type { Budget } from '../core/ledger.ts';
 import { inShort, type Rial, short } from '../core/money.ts';
 import { type Month, monthName } from '../core/shamsi.ts';
 import { gather } from '../core/shares.ts';
-import { hueOf, lightsOf } from './hues.ts';
-import { GLIDE, isCalm, useRunning, useSeen } from './motion.ts';
+import { Lights, useGlow } from './glow.tsx';
+import { hueOf } from './hues.ts';
+import { useRunning } from './motion.ts';
 import { Icon, Patch } from './parts.tsx';
 import { go, openSheet } from './ui.ts';
 
@@ -15,10 +16,8 @@ import { go, openSheet } from './ui.ts';
  */
 export function Where({ budget, nameless, month, greet, children }: { budget: Budget; nameless: Rial; month: Month; greet: boolean; children?: ReactNode }) {
   const [all, setAll] = useState(false);
-  const card = useRef<HTMLDivElement>(null);
   const sum = useRef<HTMLElement>(null);
-  const spot = useRef<HTMLElement>(null);
-  const seen = useSeen(card, greet);
+  const { seen, card, spot } = useGlow(greet);
 
   const { big, rest, whole } = gather([
     ...budget.rows.map(({ category: c, spent, left }) => ({ item: { id: c.id, name: c.name, icon: c.icon, over: (left ?? 0) < 0, open: () => go('spending', `c=${c.id}`) }, size: spent })),
@@ -27,20 +26,10 @@ export function Where({ budget, nameless, month, greet, children }: { budget: Bu
   const largest = big[0]?.size ?? 1;
   useRunning(sum, seen ? whole : 0, seen ? whole : 0, (now) => inShort(now, whole).number);
 
-  /** Glass lights up from the point where it is touched. */
-  const touched = (e: PointerEvent<HTMLElement>): void => {
-    const { left, top } = e.currentTarget.getBoundingClientRect();
-    const at = `translate(${e.clientX - left}px, ${e.clientY - top}px)`;
-    if (!isCalm()) spot.current!.animate([{ transform: `${at} scale(.3)`, opacity: 0.95 }, { transform: `${at} scale(1)`, opacity: 0 }], { duration: 800, easing: GLIDE });
-  };
-
   return (
     <div className="where-to">
-      <div ref={card} className="glow" data-waiting={!seen || undefined} onPointerDown={touched}>
-        <span className="lights" aria-hidden="true">
-          {lightsOf([...big, ...rest].map(({ item }) => hueOf(item.icon))).map((hue) => <i key={hue} data-hue={hue} />)}
-          <b ref={spot} />
-        </span>
+      <div {...card}>
+        <Lights spot={spot} hues={[...big, ...rest].map(({ item }) => hueOf(item.icon))} />
         <div className="glow-sum">
           <h3>خرجِ {monthName(month)} تا امروز</h3>
           <p aria-label={`${short(whole)} تومان`} role="text"><b ref={sum}>{inShort(whole).number}</b> {inShort(whole).unit} تومان</p>

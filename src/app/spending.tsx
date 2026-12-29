@@ -6,7 +6,7 @@ import { short, toman } from '../core/money.ts';
 import { type Day, dayLabel, monthLabel, type Month, monthOf } from '../core/shamsi.ts';
 import { hueOf } from './hues.ts';
 import { EmptyPocket } from './mascot.tsx';
-import { describe, Icon, Kinds, MonthGrid, MonthSwitch, nameOf, Patch, Thread, TxnRow } from './parts.tsx';
+import { describe, Icon, Kinds, MonthGrid, MonthSwitch, nameOf, Patch, Thread, TxnRow, worthOf } from './parts.tsx';
 import { useWide } from './platform.ts';
 import { type Data, useData, useStore } from './store.ts';
 import { go, openSheet, useRoute } from './ui.ts';
@@ -98,10 +98,10 @@ export function Spending() {
   const words = plain(search).split(' ').filter(Boolean);
   const matches = (t: Txn): boolean => {
     const { title, sub } = describe(t, data);
-    const text = plain(`${title} ${sub} ${toman(t.amount).replaceAll('٬', '')}`);
+    const text = plain(`${title} ${sub} ${toman(worthOf(t))} ${toman(t.amount)}`.replaceAll('٬', ''));
     return words.every((w) => text.includes(w));
   };
-  const own = data.txns.filter((t) => (onlyIn ? t.kind === 'in' && t.source !== 'refund' : !category || t.categoryId === category));
+  const own = data.txns.filter((t) => (onlyIn ? t.kind === 'in' && t.source !== 'refund' && !t.shared : !category || t.categoryId === category));
   const inMonth = own.filter((t) => monthOf(t.day) === month);
   // A search looks at every month, because the user rarely remembers which one it was.
   const calendar = !onlyIn && (wide || (view === 'calendar' && !words.length));

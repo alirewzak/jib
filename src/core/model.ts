@@ -62,7 +62,35 @@ export interface Txn extends Base {
   left?: Rial;
   /** The same for the account a move goes to. */
   toLeft?: Rial;
+  /** Part of what several people share. `amount` is then only what the user paid; it is 0, without an account, when others did. */
+  shared?: Shared;
   createdAt: number;
+}
+
+/** The user, among the people of a group. */
+export const ME = 'me';
+
+/** Who paid how much of something, and for whom it was. Both add up to the same. */
+export interface Shared {
+  group: string;
+  paid: Record<string, Rial>;
+  parts: Record<string, Rial>;
+  /** Money that one of them gave to another: nothing was bought. */
+  back?: true;
+}
+
+export interface Person { id: string; name: string }
+
+/** People who share costs: on a journey, at lunch, in a flat, or two who lend each other money. */
+export interface Group extends Base {
+  type: 'group';
+  name: string;
+  icon: string;
+  /** The user is always one of them. */
+  people: Person[];
+  createdAt: number;
+  /** Put away. */
+  done?: true;
 }
 
 /** What is written around a number: enough to find it again in the next message. */
@@ -99,7 +127,7 @@ export interface Feed extends Base {
   shape?: Shape;
 }
 
-export type Rec = Account | Category | Txn | Feed;
+export type Rec = Account | Category | Txn | Feed | Group;
 
 export const CASH_ID = 'acc-cash';
 export const MISC_ID = 'cat-misc';

@@ -84,7 +84,7 @@ describe('pocket', () => {
       txn({ amount: 700 * T }),
     ];
     const p = pocketOf([bank, off], list, '1405-10');
-    expect(p).toEqual({ now: 4_300 * T, in: 2_000 * T, out: 1_200 * T, before: 3_500 * T });
+    expect(p).toEqual({ now: 4_300 * T, in: 2_000 * T, out: 1_200 * T, lent: 0, before: 3_500 * T });
     expect(p.before + p.in - p.out).toBe(p.now);
   });
   test('an account that is switched off is left out, with everything in it', () => {

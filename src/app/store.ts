@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import type { Account, Category, Feed, Rec, Txn } from '../core/model.ts';
-import { CASH_ID, DEFAULT_CATEGORIES } from '../core/model.ts';
+import type { Account, Category, Feed, Group, Rec, Txn } from '../core/model.ts';
+import { CASH_ID, DEFAULT_CATEGORIES, ME } from '../core/model.ts';
 import { merge, touch } from '../core/merge.ts';
 import type { Rial } from '../core/money.ts';
 import { type Day, now } from '../core/shamsi.ts';
@@ -67,8 +67,13 @@ export const useStore = <T>(pick: (s: State) => T): T => useSyncExternalStore(su
 export interface Data {
   accounts: Account[];
   categories: Category[];
+  /** What concerns the user. What others shared among themselves is only in `shared`. */
   txns: Txn[];
   feeds: Feed[];
+  /** The newest first. */
+  groups: Group[];
+  /** Everything that belongs to a group. */
+  shared: Txn[];
 }
 
 const views = new WeakMap<ReadonlyMap<string, Rec>, Data>();
@@ -77,11 +82,14 @@ export function dataOf(records: ReadonlyMap<string, Rec>): Data {
   if (!data) {
     const live = [...records.values()].filter((r) => !r.deleted);
     const inOrder = (a: { order: number }, b: { order: number }): number => a.order - b.order;
+    const txns = live.filter((r) => r.type === 'txn');
     data = {
       accounts: live.filter((r) => r.type === 'account').sort(inOrder),
       categories: live.filter((r) => r.type === 'category').sort(inOrder),
-      txns: live.filter((r) => r.type === 'txn'),
+      txns: txns.filter((t) => !t.shared || t.amount > 0 || Boolean(t.shared.parts[ME])),
       feeds: live.filter((r) => r.type === 'feed'),
+      groups: live.filter((r) => r.type === 'group').sort((a, b) => b.createdAt - a.createdAt),
+      shared: txns.filter((t) => t.shared),
     };
     views.set(records, data);
   }
@@ -141,7 +149,7 @@ const stamp = (): { id: string; updatedAt: number; by: string } => ({ id: newId(
 export async function addTxn(t: Omit<Txn, 'type' | 'id' | 'updatedAt' | 'by' | 'createdAt'>): Promise<Txn> {
   const record: Txn = { ...t, ...stamp(), type: 'txn', createdAt: Date.now() };
   await save([record]);
-  if (t.accountId !== state.prefs.lastAccount) await setPrefs({ lastAccount: t.accountId });
+  if (t.accountId && t.accountId !== state.prefs.lastAccount) await setPrefs({ lastAccount: t.accountId });
   return record;
 }
 
@@ -169,6 +177,12 @@ export async function recordSms(added: readonly NewTxn[], changed: readonly [Txn
 export async function addCategory(c: Pick<Category, 'name' | 'icon' | 'essential' | 'limits'>): Promise<void> {
   const order = 1 + Math.max(0, ...dataOf(state.records).categories.map((x) => x.order));
   await save([{ ...c, ...stamp(), type: 'category', order }]);
+}
+
+export async function addGroup(g: Pick<Group, 'name' | 'icon' | 'people'>): Promise<Group> {
+  const record: Group = { ...g, ...stamp(), type: 'group', createdAt: Date.now() };
+  await save([record]);
+  return record;
 }
 
 /** Changes one or more records together. */

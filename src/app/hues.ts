@@ -6,7 +6,7 @@ const HUES = {
   sky: ['car', 'bus', 'plane', 'file'],
   brown: ['coffee', 'book', 'camera', 'pet'],
   teal: ['users', 'scissors', 'laptop', 'lock'],
-  coral: ['gift', 'music'],
+  coral: ['gift', 'music', 'pizza'],
   red: ['health', 'pill', 'trash'],
   lime: ['dumbbell', 'bike', 'game'],
   denim: ['shirt', 'study', 'card', 'phone', 'bank', 'save'],

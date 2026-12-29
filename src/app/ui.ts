@@ -1,4 +1,5 @@
 import { useRef, useSyncExternalStore } from 'react';
+import type { Rial } from '../core/money.ts';
 import type { Day, Month } from '../core/shamsi.ts';
 import { isApple } from './platform.ts';
 
@@ -20,6 +21,22 @@ export function cell<T>(initial: T) {
   };
 }
 
+/** What is already known about a shared cost when its sheet opens. */
+export interface CostDraft {
+  /** Money given back, from one to the other. */
+  back?: boolean;
+  from?: string;
+  to?: string;
+  amount?: Rial;
+  accountId?: string;
+  day?: Day;
+  time?: string;
+  note?: string;
+}
+
+/** A cost that several people share: a new one, an old one, or an item that turns out to be one. `naming` goes on asking about nameless items, these first. */
+export interface CostStart { id?: string; draft?: CostDraft; naming?: readonly string[] }
+
 export type SheetState =
   | { kind: 'entry'; id?: string; day?: Day }
   /** Asks what was what: these items first, then whatever else has no name. */
@@ -34,7 +51,10 @@ export type SheetState =
   | { kind: 'joined'; id: string; first: readonly string[] }
   | { kind: 'feed'; id: string }
   /** How the phone is set up for messages with this word; without one, for what is not finished yet. */
-  | { kind: 'guide'; word?: string };
+  | { kind: 'guide'; word?: string }
+  /** People who share costs. With a cost they are made for that one, and it comes next. */
+  | { kind: 'group'; id?: string; cost?: CostStart }
+  | ({ kind: 'cost'; group?: string } & CostStart);
 
 export const sheet = cell<SheetState | null>(null);
 
@@ -72,13 +92,13 @@ addEventListener('popstate', () => {
   if (sheet.get()) takePlace();
 });
 
-/** Runs one save at a time, and closes the sheet only after it worked. When it fails, what was typed is still there. */
-export function useSave(): (work: () => Promise<void>) => void {
+/** Runs one save at a time, and closes the sheet only after it worked, or goes on to what the work returned. When it fails, what was typed is still there. */
+export function useSave(): (work: () => Promise<void | (() => void)>) => void {
   const busy = useRef(false);
   return (work) => {
     if (busy.current) return;
     busy.current = true;
-    work().then(closeSheet, () => void (busy.current = false));
+    work().then((next) => (next ?? closeSheet)(), () => void (busy.current = false));
   };
 }
 
@@ -91,10 +111,12 @@ export const say = (text: string, more: Partial<ToastState> = {}): void => toast
 export interface Moved { key: string; way: 'in' | 'out'; amount: number; icon: string }
 export const moved = cell<Moved | null>(null);
 
-export type Page = 'home' | 'spending' | 'budget' | 'accounts' | 'settings';
+/** The pages that have a place in the bar, and the page of one group, which belongs to the accounts. */
+export type Tab = 'home' | 'spending' | 'budget' | 'accounts' | 'settings';
+export type Page = Tab | 'group';
 export interface Route { page: Page; query: URLSearchParams }
 
-const PAGES: readonly Page[] = ['home', 'spending', 'budget', 'accounts', 'settings'];
+const PAGES: readonly Page[] = ['home', 'spending', 'budget', 'accounts', 'settings', 'group'];
 const readRoute = (): Route => {
   const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split('?');
   return { page: PAGES.find((p) => p === path) ?? 'home', query: new URLSearchParams(query) };
@@ -120,3 +142,10 @@ export function go(page: Page, query = ''): void {
 }
 
 addEventListener('hashchange', arrive);
+
+/** The button in the middle of the bar. On the page of a group, what is added belongs to that group. */
+export function openNew(): void {
+  const { page, query } = route.get();
+  const group = page === 'group' && query.get('id');
+  openSheet(group ? { kind: 'cost', group } : { kind: 'entry' });
+}

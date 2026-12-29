@@ -10,8 +10,9 @@ export async function startOffline(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
   const registration = await navigator.serviceWorker.register('./sw.js');
   const offerUpdate = (): void => {
-    const waiting = registration.waiting;
-    if (waiting && navigator.serviceWorker.controller) update.set(() => waiting.postMessage('switch'));
+    // Only when an older version is at work. The very first one takes over by itself; Safari tells of it so late that it already looks like a controller.
+    const { waiting, active } = registration;
+    if (waiting && active) update.set(() => waiting.postMessage('switch'));
   };
   offerUpdate();
   registration.addEventListener('updatefound', () => {

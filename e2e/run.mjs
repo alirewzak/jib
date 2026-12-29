@@ -2,15 +2,17 @@
 // node e2e/run.mjs            every scenario
 // node e2e/run.mjs backup     only the ones named
 // WIDTHS=360,390 node e2e/run.mjs looks     only these sizes
+// ENGINE=webkit node e2e/run.mjs start      in the engine of an iPhone, once `npx playwright-core install webkit` was run
 // All names and numbers here are made up.
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+const SAFARI = process.env.ENGINE === 'webkit';
 const WIDTHS = (process.env.WIDTHS ?? '').split(',').filter(Boolean).map(Number);
 const PASS = 'made-up-pass';
 const START = '2026-12-28T10:00:00+03:30'; // Monday, 7 Dey 1405
@@ -227,6 +229,189 @@ const scenarios = {
     await page.getByText('خرجت از روزهای ماه جلو زده').waitFor();
     await app.add(4_000_000, 'خرید برای فروش');
     await page.locator('.room .say', { hasText: '۲٬۶۵۰٬۰۰۰' }).waitFor(); // untouched by goods for sale
+  },
+
+  /** Several people share costs: who gets how much, how they become even, and what of it is in the user's own books. */
+  async split({ open }) {
+    const keep = (page) => page.addInitScript(() => {
+      navigator.canShare = () => true;
+      navigator.share = async ({ text }) => { window.given = text; };
+      navigator.clipboard.writeText = async (text) => { window.given = text; };
+    });
+    const app = await open({ prepare: keep });
+    const { page } = app;
+    await app.start();
+    const stands = async (name) => (await page.locator('.pane li', { hasText: name }).innerText()).replace(/\s+/g, ' ');
+    const pays = async () => (await page.locator('.settle li .row-main').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
+    const who = (question) => app.sheet.getByRole('group', { name: question });
+
+    // A group is a name with one tap, and people typed in one go.
+    await app.go('accounts');
+    await page.getByText('آخرش کی به کی چقدر بدهد').waitFor();
+    await app.tap('جمعِ تازه');
+    await app.pick('بساز');
+    await app.sheet.getByText('اسمِ دستِ‌کم یک نفرِ دیگر را بنویس.').waitFor();
+    await app.pick('سفر');
+    await app.sheet.getByLabel('اسمِ نفرِ بعد').fill('سارا، رضا، مینا');
+    assert.equal(await app.sheet.locator('.names input').count(), 4, 'three people and an empty row');
+    await app.pick('بساز');
+    await page.locator('h1', { hasText: 'سفر' }).waitFor();
+    assert.deepEqual(await page.locator('.crew li > span:last-child').allInnerTexts(), ['تو', 'سارا', 'رضا', 'مینا']);
+
+    // The button in the middle adds to this group: the amount and one tap, when the user paid for all.
+    await page.locator('.nav .add').click();
+    await app.pick('ثبت');
+    await app.sheet.getByText('اول مبلغ را بزن').waitFor();
+    await app.type('1000000');
+    await app.sheet.getByText('نفری ۲۵۰٬۰۰۰ تومان').waitFor();
+    await app.sheet.getByLabel('چی بود؟').fill('ویلا');
+    await app.pick('ثبت');
+    await app.toast('سهمِ تو ۲۵۰ هزار تومان');
+    await page.locator('.glow-sum:has-text("باید به تو برگردد") [aria-label="۷۵۰ هزار تومان"]').waitFor();
+
+    // Somebody else paid, and it was not the same for everyone: empty places share the rest.
+    await page.locator('.nav .add').click();
+    await app.type('600000');
+    await who('کی داد؟').getByRole('button', { name: 'رضا' }).click();
+    assert.equal(await app.sheet.getByRole('button', { name: /^از حسابِ/ }).count(), 0, 'asks for an account although somebody else paid');
+    await app.pick('سهم‌ها فرق دارد');
+    await app.sheet.getByLabel('تو، به تومان').fill('100000');
+    await app.sheet.getByLabel('سارا، به تومان').fill('700000');
+    await app.sheet.getByText('۲۰۰٬۰۰۰ تومان بیشتر از کلِ خرج شد.').waitFor();
+    await app.pick('ثبت');
+    await app.sheet.waitFor();
+    await app.sheet.getByLabel('سارا، به تومان').fill('200000');
+    assert.equal(await app.sheet.getByLabel('مینا، به تومان').getAttribute('placeholder'), '۱۵۰٬۰۰۰');
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.match(await stands('تو'), /۶۵۰ هزار طلب/);
+    assert.match(await stands('سارا'), /۴۵۰ هزار بدهی/);
+    assert.match(await stands('رضا'), /۶۰۰ هزار خرج کرد ۲۰۰ هزار طلب/);
+    assert.match(await stands('مینا'), /۴۰۰ هزار بدهی/);
+    assert.deepEqual(await pays(), ['۴۵۰٬۰۰۰ سارا به تو بدهد', '۲۰۰٬۰۰۰ مینا به تو بدهد', '۲۰۰٬۰۰۰ مینا به رضا بدهد']);
+
+    // In the books of the user only the own part is spent, and the sum on the first page says where the rest is.
+    await app.go('home');
+    assert.equal(await app.pocket(), 19_500_000);
+    assert.match(await app.text('.sum'), /خرج شد ۳۵۰ هزار/);
+    assert.match(await app.text('.sum'), /۶۵۰ هزار هم برای بقیه دادی/);
+    assert.match(await app.spentOn('دوستان'), /۳۵۰ هزار/);
+    assert.match(await app.text('.row:has-text("ویلا")'), /سفر، ۱٬۰۰۰٬۰۰۰ دادی.*۲۵۰٬۰۰۰/);
+
+    // The text for the others has the same numbers.
+    await page.locator('.row', { hasText: '۴ نفر' }).click();
+    await app.tap('فرستادنِ حساب برای بقیه');
+    assert.match(await page.evaluate(() => window.given), /روی هم ۱٬۶۰۰٬۰۰۰ تومان خرج شد[\s\S]*سارا چیزی نداد؛ سهمش ۴۵۰٬۰۰۰ بود[\s\S]*سارا ۴۵۰٬۰۰۰ تومان به من بدهد/);
+
+    // Settling: between others one tap, and that can be taken back. Money for the user asks which account.
+    await page.locator('.settle li', { hasText: 'مینا به رضا' }).getByRole('button').click();
+    await app.toast('مینا ۲۰۰ هزار تومان به رضا داد');
+    assert.equal((await pays()).length, 2);
+    await app.tap('برگردان');
+    await page.locator('.settle li').nth(2).waitFor();
+    await page.locator('.settle li', { hasText: 'سارا به تو' }).getByRole('button').click();
+    await app.sheet.getByText('چهارصد و پنجاه هزار تومان').waitFor();
+    await app.pick('ثبت');
+    await app.toast('سارا ۴۵۰ هزار تومان به تو داد');
+    assert.match(await stands('سارا'), /صاف/);
+    await app.tap('برگشت');
+    await page.locator('.purse').waitFor();
+    assert.equal(await app.pocket(), 19_950_000);
+    assert.match(await app.text('.sum'), /۲۰۰ هزار هم برای بقیه دادی/);
+    assert.equal(await page.locator('.sum .came b').innerText(), '۰', 'money given back counts as earned');
+  },
+
+  /** A shared cost that begins in the books of the user, and what can be changed about it later. */
+  async shared({ open }) {
+    const app = await open();
+    const { page } = app;
+    await app.start();
+    const stands = async (name) => (await page.locator('.pane li', { hasText: name }).innerText()).replace(/\s+/g, ' ');
+    const who = (question) => app.sheet.getByRole('group', { name: question });
+
+    // Nobody to share with yet: they are asked for first, and then it goes on with the same item.
+    await app.add(300_000, 'بعداً می‌گویم');
+    await app.tap('اسم بگذار');
+    await app.pick('دُنگی');
+    await app.sheet.getByLabel('اسمِ نفرِ بعد').fill('سارا، رضا، مینا');
+    await app.pick('ادامه');
+    await app.sheet.getByText('نفری ۷۵٬۰۰۰ تومان').waitFor();
+    assert.equal(await who('کی داد؟').count(), 0, 'it is known who paid');
+    await app.pick('ثبت');
+    await app.toast('همه‌ی خرج‌ها اسم دارند');
+    assert.equal(await app.pocket(), 20_200_000);
+    assert.match(await app.text('.sum'), /خرج شد ۷۵ هزار/);
+    await page.locator('.row', { hasText: 'با سارا و رضا و بقیه' }).first().waitFor();
+    await page.locator('.row', { hasText: '۳۰۰٬۰۰۰ دادی' }).click();
+    await app.sheet.getByRole('button', { name: /دُنگی نبود/ }).click();
+    await app.toast('حالا یک موردِ معمولی است');
+    assert.match(await app.text('.sum'), /خرج شد ۳۰۰ هزار/);
+    assert.equal(await app.pocket(), 20_200_000);
+
+    // Straight from the entry sheet, with what was typed there.
+    await page.locator('.nav .add').click();
+    await app.type('80000');
+    await app.pick('دُنگی');
+    await app.sheet.getByText('نفری ۲۰٬۰۰۰ تومان').waitFor();
+    await who('برای کی بود؟').getByRole('button', { name: 'رضا' }).click();
+    await who('برای کی بود؟').getByRole('button', { name: 'مینا' }).click();
+    await app.sheet.getByText('نفری ۴۰٬۰۰۰ تومان').waitFor();
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // Several paid together, and the total is what was used.
+    await page.locator('.row', { hasText: '۴ نفر' }).click();
+    await page.locator('.nav .add').click();
+    await app.pick('چند نفر دادند');
+    await who('کی داد؟').getByRole('button', { name: 'رضا' }).click();
+    await app.pick('سهم‌ها فرق دارد');
+    for (const [name, amount] of [['تو', '100000'], ['سارا', '200000'], ['رضا', '200000'], ['مینا', '100000']]) await app.sheet.getByRole('group', { name: 'سهمِ هر کس' }).getByLabel(`${name}، به تومان`).fill(amount);
+    await app.sheet.getByText('جمعِ سهم‌ها ۶۰۰٬۰۰۰ تومان است').waitFor();
+    await app.sheet.getByRole('group', { name: 'هر کس چقدر داد' }).getByLabel('رضا، به تومان').fill('400000');
+    assert.equal(await app.sheet.getByRole('group', { name: 'هر کس چقدر داد' }).getByLabel('تو، به تومان').getAttribute('placeholder'), '۲۰۰٬۰۰۰');
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.match(await stands('رضا'), /۴۰۰ هزار خرج کرد ۲۰۰ هزار طلب/);
+    assert.match(await stands('تو'), /۲۸۰ هزار خرج کردی ۱۴۰ هزار طلب/);
+
+    // Locked and opened again, everything is still there. Whoever has a part in something stays; a new one can join.
+    await page.reload();
+    await app.unlock();
+    assert.match(await stands('سارا'), /۲۴۰ هزار بدهی/);
+    await app.tap('تغییرِ اسم و آدم‌ها');
+    assert.equal(await app.sheet.getByRole('button', { name: /^برداشتنِ/ }).count(), 0);
+    assert.equal(await app.sheet.getByRole('button', { name: 'پاک کن' }).count(), 0);
+    await app.sheet.getByLabel('اسمِ نفرِ بعد').fill('امید');
+    await app.sheet.getByLabel('اسمِ نفرِ ۱', { exact: true }).fill('سارا ک');
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.match(await stands('امید'), /صاف/);
+    await stands('سارا ک');
+
+    // An old cost opens with everything as it was written.
+    await page.locator('.row', { hasText: 'تو و رضا دادند' }).click();
+    assert.equal(await app.sheet.getByRole('group', { name: 'هر کس چقدر داد' }).getByLabel('رضا، به تومان').inputValue(), '۴۰۰٬۰۰۰');
+    assert.equal(await app.sheet.getByRole('group', { name: 'سهمِ هر کس' }).getByLabel('سارا ک، به تومان').inputValue(), '۲۰۰٬۰۰۰');
+    await app.pick('سهم‌ها فرق دارد');
+    await who('برای کی بود؟').getByRole('button', { name: 'همه' }).click();
+    await who('برای کی بود؟').getByRole('button', { name: 'همه' }).click();
+    await app.sheet.getByText('دستِ‌کم یک نفر را بزن.').waitFor();
+    await who('برای کی بود؟').getByRole('button', { name: 'رضا' }).click();
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.match(await stands('رضا'), /۲۰۰ هزار بدهی/);
+
+    // Over: put away, and still there.
+    await app.tap('تغییرِ اسم و آدم‌ها');
+    await app.sheet.getByText('تمام شد؛ کنارش بگذار').click();
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    await app.go('home');
+    assert.equal(await page.locator('.row', { hasText: 'نفر' }).count(), 0);
+    await app.go('accounts');
+    await page.getByText('کنار گذاشته‌ها (۱)').click();
+    await page.locator('.row', { hasText: '۵ نفر' }).click();
+    await page.locator('h1', { hasText: 'با سارا و رضا و بقیه' }).waitFor();
   },
 
   /** Closing is seen for a moment. Nothing may get lost in that moment. */
@@ -798,6 +983,8 @@ const scenarios = {
       if (navigator.serviceWorker.controller) done();
       else navigator.serviceWorker.addEventListener('controllerchange', () => done());
     })));
+    await page.waitForTimeout(300);
+    assert.equal(await page.getByText('نسخه‌ی تازه آماده است.').count(), 0, 'the very first version is offered as a new one');
     await site.stop();
     await page.reload();
     await app.unlock();
@@ -1383,7 +1570,17 @@ function audit() {
 const wanted = process.argv.slice(2);
 const names = Object.keys(scenarios).filter((n) => !wanted.length || wanted.includes(n));
 const site = await serve('dist');
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await (SAFARI ? webkit.launch() : chromium.launch({ channel: 'msedge' }));
+/** On Windows the engine of Safari adds the zoom of the screen to every page, so a page has to be asked for in its own measure. */
+const zoom = await (async () => {
+  if (!SAFARI) return 1;
+  const page = await browser.newPage({ viewport: { width: 1200, height: 600 } });
+  const width = await page.evaluate(() => document.documentElement.clientWidth);
+  await page.close();
+  return 1200 / width;
+})();
+/** What this engine says about things that are only for others. */
+const IDLE = /interactive-widget/;
 const sites = [site];
 let failed = 0;
 /** These copy and paste, and there is only one clipboard: one after the other. */
@@ -1401,7 +1598,10 @@ async function run(name) {
   const strange = [];
   const open = async ({ width = 390, height = 844, url = site.url, hash = '', prepare, userAgent, reducedMotion = 'no-preference' } = {}) => {
     const phone = width < 700;
-    const context = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone, locale: 'fa-IR', timezoneId: 'Asia/Tehran', userAgent, reducedMotion });
+    const context = await browser.newContext({
+      viewport: { width: Math.round(width * zoom), height: Math.round(height * zoom) }, isMobile: phone && !SAFARI, hasTouch: phone && !SAFARI,
+      locale: 'fa-IR', timezoneId: 'Asia/Tehran', userAgent, reducedMotion,
+    });
     contexts.push(context);
     const origin = new URL(url).origin;
     const fresh = async () => {
@@ -1409,7 +1609,7 @@ async function run(name) {
       page.setDefaultTimeout(12_000);
       await page.clock.install({ time: START });
       page.on('pageerror', (e) => strange.push(`error in the page: ${e.message}`));
-      page.on('console', (m) => ['error', 'warning'].includes(m.type()) && strange.push(`console: ${m.text()}`));
+      page.on('console', (m) => ['error', 'warning'].includes(m.type()) && !(SAFARI && IDLE.test(m.text())) && strange.push(`console: ${m.text()}`));
       page.on('request', (r) => { if (!r.url().startsWith(origin) && !/^(blob|data):/.test(r.url())) strange.push(`asked another address: ${r.url()}`); });
       await prepare?.(page);
       await page.goto(url + hash);

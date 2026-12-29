@@ -128,6 +128,8 @@ describe('what is written down with the name of a shop', () => {
       expect(usualOf('کافه آفتاب', [usual('gone', 'کافه آفتاب')], categories)).toBeUndefined();
       expect(usualOf('کافه آفتاب', [usual(CLOTHES, 'کافه آفتاب', TODAY, { kind: 'in' }), usual(FOOD, 'کافه آفتاب')], categories)).toBe(FOOD);
       expect(usualOf('کافه آفتاب', [txn({ note: 'کافه آفتاب', day: TODAY }), usual(FOOD, 'کافه آفتاب')], categories)).toBe(FOOD);
+      // What was shared with others went where the journey goes.
+      expect(usualOf('کافه آفتاب', [usual(CLOTHES, 'کافه آفتاب', TODAY, { shared: { group: 'x', paid: {}, parts: {} } }), usual(FOOD, 'کافه آفتاب')], categories)).toBe(FOOD);
     });
   });
   test('a fee of the bank is still a fee', () => {

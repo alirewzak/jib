@@ -1,4 +1,4 @@
-import { type Account, type Category, RESALE_ID, type Source, type Txn } from './model.ts';
+import { type Account, type Category, ME, RESALE_ID, type Source, type Txn } from './model.ts';
 import type { Rial } from './money.ts';
 import { addDays, addMonths, monthLen, monthOf, type Day, type Month } from './shamsi.ts';
 
@@ -21,17 +21,23 @@ export function balances(accounts: readonly Account[], txns: readonly Txn[]): Ma
   return result;
 }
 
-/** How much one item adds to spending. A refund takes spending back; a move costs only its fee. */
+/** How much one item adds to spending. A refund takes spending back; a move costs only its fee, and what is shared only the own part. */
 export function spendingOf(t: Txn): Rial {
+  if (t.shared) return t.shared.back ? 0 : t.shared.parts[ME] ?? 0;
   if (t.kind === 'out') return t.amount;
   if (t.kind === 'move') return t.fee ?? 0;
   return t.source === 'refund' ? -t.amount : 0;
 }
 
+/** What one item adds to what was earned. */
+const incomeOf = (t: Txn): Rial => (t.kind === 'in' && t.source !== 'refund' && !t.shared ? t.amount : 0);
+/** What one item did to the pocket beside spending and earning: paid for others, or given back by them. */
+const lentOf = (t: Txn): Rial => (t.shared ? (t.kind === 'in' ? -t.amount : t.amount) - spendingOf(t) : 0);
+
 export function monthSum(txns: readonly Txn[], month: Month): { in: Rial; out: Rial } {
   const own = txns.filter((t) => monthOf(t.day) === month);
   return {
-    in: sum(own.map((t) => (t.kind === 'in' && t.source !== 'refund' ? t.amount : 0))),
+    in: sum(own.map(incomeOf)),
     out: sum(own.map(spendingOf)),
   };
 }
@@ -50,7 +56,7 @@ export function spentBy(txns: readonly Txn[], month: Month): Map<string, Rial> {
 export function incomeBy(txns: readonly Txn[], month: Month): Map<Source | '', Rial> {
   const result = new Map<Source | '', Rial>();
   for (const t of txns) {
-    if (t.kind === 'in' && t.source !== 'refund' && monthOf(t.day) === month) add(result, t.source ?? '', t.amount);
+    if (incomeOf(t) && monthOf(t.day) === month) add(result, t.source ?? '', t.amount);
   }
   return result;
 }
@@ -63,14 +69,22 @@ export function tradeOf(txns: readonly Txn[]): { bought: Rial; sold: Rial } {
   };
 }
 
-export interface Pocket { before: Rial; in: Rial; out: Rial; now: Rial }
+export interface Pocket {
+  before: Rial;
+  in: Rial;
+  out: Rial;
+  /** What was paid for others, less what they paid and gave back: it went out or came in, but was neither spent nor earned. */
+  lent: Rial;
+  now: Rial;
+}
 
-/** The simple sum behind the first page: before + in - out = now. */
+/** The simple sum behind the first page: before + in - out - lent = now. */
 export function pocketOf(accounts: readonly Account[], txns: readonly Txn[], month: Month): Pocket {
   const each = balances(accounts, txns);
   const now = sum(accounts.filter((a) => a.active).map((a) => each.get(a.id)!));
   const m = monthSum(txns, month);
-  return { now, in: m.in, out: m.out, before: now - m.in + m.out };
+  const lent = sum(txns.map((t) => (monthOf(t.day) === month ? lentOf(t) : 0)));
+  return { now, in: m.in, out: m.out, lent, before: now - m.in + m.out + lent };
 }
 
 /** The limit that holds in a month: the latest one set in it or before it. */
@@ -180,7 +194,7 @@ const newer = (a: Txn, b: Txn): number => {
 
 export const sortNewest = (txns: readonly Txn[]): Txn[] => [...txns].sort(newer);
 
-export const isUnnamed = (t: Txn): boolean => (t.kind === 'out' && !t.categoryId) || (t.kind === 'in' && !t.source);
+export const isUnnamed = (t: Txn): boolean => !t.shared && ((t.kind === 'out' && !t.categoryId) || (t.kind === 'in' && !t.source));
 
 /** Items that still need a name, oldest first. */
 export const unnamed = (txns: readonly Txn[]): Txn[] => sortNewest(txns.filter(isUnnamed)).reverse();
@@ -194,7 +208,7 @@ export function frequent(txns: readonly Txn[], today: Day): Frequent[] {
   const since = addDays(today, -HABIT_DAYS);
   const groups = new Map<string, { last: Txn; count: number }>();
   for (const t of sortNewest(txns)) {
-    if (t.kind !== 'out' || !t.categoryId || t.day < since) continue;
+    if (t.kind !== 'out' || t.shared || !t.categoryId || t.day < since) continue;
     const key = JSON.stringify([t.categoryId, t.amount, t.note ?? '']);
     const group = groups.get(key);
     if (group) group.count++;
@@ -223,7 +237,7 @@ export function byDay(txns: readonly Txn[], month: Month): Map<Day, { out: Rial;
     if (monthOf(t.day) !== month) continue;
     const d = result.get(t.day) ?? { out: 0, in: 0 };
     d.out += spendingOf(t);
-    if (t.kind === 'in' && t.source !== 'refund') d.in += t.amount;
+    d.in += incomeOf(t);
     result.set(t.day, d);
   }
   return result;
