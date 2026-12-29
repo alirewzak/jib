@@ -816,7 +816,12 @@ const scenarios = {
   },
 
   async backup({ open }) {
-    const phone = await open();
+    // A phone that never lets a file be shared. After the second refusal in a row the file comes as a download.
+    const phone = await open({ prepare: (page) => page.addInitScript(() => {
+      window.asked = 0;
+      navigator.canShare = () => true;
+      navigator.share = async () => { window.asked++; throw new DOMException('refused', 'NotAllowedError'); };
+    }) });
     await phone.start();
     await phone.add(185_000, 'شام و کافه');
     const code = async (app) => {
@@ -827,6 +832,11 @@ const scenarios = {
     };
     const save = async (app) => {
       await app.go('settings');
+      if (app === phone && !SAFARI) {
+        await app.tap('بساز', true);
+        await app.toast('گوشی قبول نکرد');
+        assert.equal(await app.page.evaluate(() => window.asked % 2), 1);
+      }
       const [download] = await Promise.all([app.page.waitForEvent('download'), app.tap('بساز', true)]);
       assert.match(download.suggestedFilename(), /^jib-1405-10-07\.json$/);
       return download.path();

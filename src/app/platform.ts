@@ -37,19 +37,26 @@ export function useInstall(): (() => void) | null {
   return event && (() => void event.prompt().then(() => setInstall(null)));
 }
 
+let refused = false;
 /**
  * Hands a file to the user: the share sheet on a phone, a download on a laptop. `no` when they turned it down. `again` when
- * making the file took so long that the phone does not count the tap any more: then it wants another one.
+ * the phone refused, which it does when making the file took so long that it does not count the tap any more: then it wants
+ * another one. When it refuses that too, the file comes as a download.
  */
 export async function giveFile(file: File): Promise<'given' | 'no' | 'again'> {
   if (isTouch && navigator.canShare?.({ files: [file] })) {
+    const before = refused;
+    refused = false;
     try {
       await navigator.share({ files: [file] });
       return 'given';
     } catch (e) {
       const { name } = e as Error;
       if (name === 'AbortError') return 'no';
-      if (name === 'NotAllowedError') return 'again';
+      if (name === 'NotAllowedError' && !before) {
+        refused = true;
+        return 'again';
+      }
     }
   }
   const url = URL.createObjectURL(file);
