@@ -69,8 +69,15 @@ function likeAFinger(page) {
   const { click } = locator;
   const last = new WeakMap();
   locator.click = async function (options) {
-    await click.call(this, { ...options, trial: true });
-    const box = await this.boundingBox();
+    // Where it comes to rest. Not with a trial of the click: the page would take that for a tap.
+    await this.scrollIntoViewIfNeeded();
+    let box = await this.boundingBox();
+    for (let before = null; box?.y !== before?.y || box?.x !== before?.x;) {
+      before = box;
+      await this.page().waitForTimeout(40);
+      box = await this.boundingBox();
+    }
+    if (!box) return click.call(this, options);
     const [x, y, was] = [box.x + box.width / 2, box.y + box.height / 2, last.get(this.page())];
     if (was && Math.hypot(x - was.x, y - was.y) < 40) await this.page().waitForTimeout(Math.max(0, 380 - (Date.now() - was.at)));
     await click.call(this, options);
@@ -890,7 +897,7 @@ const scenarios = {
     await app.pick('تمام');
     await app.sheet.getByRole('button', { name: /^از حسابِ/ }).click();
     await app.sheet.locator('.choices button', { hasText: 'پولِ نقد' }).click();
-    await app.sheet.locator('.often button', { hasText: '۹۰ هزار' }).click();
+    await app.sheet.locator('.often button', { hasText: '۹۰٬۰۰۰' }).click();
     await app.sheet.waitFor({ state: 'detached' });
     assert.match(await app.text('.home-b .row'), /تا فرودگاه امروز، رفت‌وآمد، پولِ نقد.*۹۰٬۰۰۰/);
 
@@ -921,6 +928,106 @@ const scenarios = {
     await app.pick('ثبت');
     await app.sheet.waitFor({ state: 'detached' });
     assert.equal(await app.pocket(), had);
+  },
+
+  /** Questions about what is written down already: each one stands alone, and the answer changes just what it says. */
+  async said({ open }) {
+    const app = await open();
+    const { page } = app;
+    await app.start({ 'سامان': '20000000', 'ملت': '5000000' });
+    const told = (what, amount, left, time) => `بانک نمونه\n${what}: ${amount}\nحساب: 40015577\nمانده: ${left}\n1405/10/07-${time}`;
+    const inIt = async (name) => {
+      await app.go('accounts');
+      return number(await app.text(`.card:has-text("${name}")`));
+    };
+    const read = async (...messages) => {
+      await app.go('settings');
+      await page.locator('.item', { hasText: 'پیامکش را بچسبان' }).getByRole('button', { name: 'وصل کن' }).click();
+      await app.sheet.getByLabel('متنِ پیامک').fill(messages.join('\n###'));
+      await app.pick('همین را بخوان');
+    };
+    await page.clock.setSystemTime('2026-12-28T12:00:00+03:30');
+    await read(told('خرید', '1,000,000', '199,000,000', '10:00'), told('خرید', '2,000,000', '197,000,000', '10:10'), told('خرید', '3,000,000', '194,000,000', '10:20'), told('واریز', '7,000,000', '201,000,000', '10:30'));
+    await app.pick('سامان');
+    await app.pick('وصلش کن');
+    await app.pick('بعداً');
+
+    // One question at a time, and its answer goes to what it asked about.
+    const questions = () => app.sheet.locator('.ask b').allInnerTexts();
+    for (const [amount, name] of [['۱۰۰٬۰۰۰', 'رفت‌وآمد'], ['۲۰۰٬۰۰۰', 'لباس'], ['۳۰۰٬۰۰۰', 'هدیه']]) {
+      await app.sheet.locator('.ask b', { hasText: amount }).waitFor();
+      assert.equal((await questions()).length, 1, 'an earlier question is still there');
+      await app.pick(name);
+    }
+    await app.sheet.locator('.ask b', { hasText: '۷۰۰٬۰۰۰' }).waitFor();
+    assert.equal((await questions()).length, 1);
+
+    // Money that came in and is called a move came into the same account.
+    await app.pick('تغییر');
+    await app.pick('جابه‌جا کردم');
+    assert.deepEqual((await app.sheet.locator('.chip').allInnerTexts()).slice(0, 2), ['از ملت', 'به سامان']);
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.deepEqual([await inIt('سامان'), await inIt('ملت')], [20_100_000, 4_300_000]);
+    await app.go('home');
+    for (const [name, amount] of [['رفت‌وآمد', 100], ['لباس', 200], ['هدیه', 300]]) assert.equal(number(await app.spentOn(name)), amount);
+
+    // The key that ends the amount does not choose what it was for.
+    await page.locator('.nav .add').click();
+    await app.type('45000');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    assert.equal(await app.sheet.count(), 1, 'one key has done two things');
+    assert.ok(await page.evaluate(() => document.activeElement.matches('.tile')));
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // By hand after its message was read: it is the same thing, and gets its name.
+    await read(told('خرید', '4,500,000', '196,500,000', '11:10'));
+    await app.sheet.locator('.ask').first().waitFor();
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+    const rows = async () => {
+      await app.go('spending');
+      await page.locator('.days .row').first().waitFor();
+      return page.locator('.days .row').count();
+    };
+    const count = await rows();
+    await page.locator('.nav .add').click();
+    await app.type('450000');
+    const same = app.sheet.getByRole('checkbox', { name: /پیامکش ساعتِ ۱۱:۱۰ آمد/ });
+    if (!(await same.count())) {
+      await app.sheet.getByRole('button', { name: /^از حسابِ/ }).click();
+      await app.sheet.locator('.choices button', { hasText: 'سامان' }).click();
+    }
+    assert.ok(await same.isChecked());
+    await app.pick('شام و کافه');
+    await app.toast('با پیامکش یکی شد');
+    assert.equal(await rows(), count);
+    assert.equal(await inIt('سامان'), 19_650_000);
+
+    // What is really there is typed in. A part of what is missing is a part of it only when the user says so.
+    await page.locator('.card', { hasText: 'سامان' }).click();
+    await page.getByLabel('الان واقعاً چقدر در این حساب است؟، به تومان').fill('19350000');
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    await page.clock.setSystemTime('2026-12-28T12:05:00+03:30');
+    await page.locator('.nav .add').click();
+    await app.type('110000');
+    const part = app.sheet.getByRole('checkbox', { name: /جزوِ همان ۳۰۰٬۰۰۰ تومانی/ });
+    assert.ok(!(await part.isChecked()));
+    await part.click();
+    await app.pick('هدیه');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await inIt('سامان'), 19_350_000);
+    // The rest of it was partly something else. The number that was typed in is still true.
+    await app.go('home');
+    await page.locator('.home-b .row', { hasText: '۱۹۰٬۰۰۰' }).click();
+    await app.sheet.getByLabel('مبلغ، به تومان').fill('150000');
+    await app.pick('باشگاه');
+    await app.pick('ذخیره');
+    await app.toast('۴۰ هزار تومانِ دیگر هنوز اسم ندارد');
+    assert.equal(await inIt('سامان'), 19_350_000);
   },
 
   /** Messages that were connected to the wrong account take everything along that the app made of them, and back again. */

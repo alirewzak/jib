@@ -4,7 +4,7 @@ import { SOURCES, type Txn } from '../core/model.ts';
 import { short } from '../core/money.ts';
 import { type Day, monthName, monthOf } from '../core/shamsi.ts';
 import { typedLater } from '../core/typed.ts';
-import { addTxn, asBefore, change, type Data, dataOf, getState, recordSms } from './store.ts';
+import { addTxn, asBefore, change, type Data, dataOf, getState, recordSms, setPrefs } from './store.ts';
 import { moved, say } from './ui.ts';
 
 /** What to tell the user right after an expense: how much room its category still has. */
@@ -73,6 +73,7 @@ export async function nameTold(told: Txn, said: Fields): Promise<void> {
   const patch: Partial<Txn> = { ...said, day: told.day, time: told.time, early: told.early, ...known('note'), ...known('fee'), ...known('categoryId'), ...known('source') };
   const { along } = corrected(told, { ...told, ...patch }, '', [], []);
   await change<Txn>(...along);
+  if (said.accountId !== getState().prefs.lastAccount) await setPrefs({ lastAccount: said.accountId }, true).catch(() => {});
   say('با پیامکش یکی شد؛ دو بار حساب نمی‌شود', { icon: iconOf({ ...told, ...patch }), undo: () => void change<Txn>(...asBefore(along)).catch(() => {}) });
 }
 
