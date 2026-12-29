@@ -94,9 +94,9 @@ export function settled(accounts: readonly Account[], txns: readonly Txn[]): Txn
 export const typedLater = (t: Item, id: string, txns: readonly Txn[]): Item | null =>
   partsOf<Item>(id, [...txns.filter((c) => c.id !== t.id && c.accountId === id && isTyped(c)), t]).find((p) => p.items.includes(t))?.typed ?? null;
 
-/** Stands for an hour that nobody said, on a day that is over: behind everything the bank told about that day. */
+/** Stands for an hour that nobody said, on a day that is over: behind everything that is known about that day. */
 export const NO_HOUR = '23:59';
-export const hasHour = (t: Pick<Txn, 'time' | 'sms'>): boolean => t.time !== NO_HOUR || Boolean(t.sms?.length);
+export const hasHour = (t: Pick<Txn, 'time'>): boolean => t.time !== NO_HOUR;
 
 /**
  * The hour of something whose hour nobody said. On the day when an account was added it is not before that: whoever means that says

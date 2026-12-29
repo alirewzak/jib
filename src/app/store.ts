@@ -325,6 +325,13 @@ export async function wipe(): Promise<void> {
   channel.postMessage('wiped');
   vault = null;
   set({ phase: 'first', records: EMPTY, face: false, prefs: PREFS, broken: 0 });
+  startAfresh();
+}
+
+/** What comes next begins on the first page, and nothing of what was there before is offered any more. */
+function startAfresh(): void {
+  toast.set(null);
+  go('home');
 }
 
 let ownPrefs = PREFS;
@@ -336,8 +343,7 @@ export function showSample(): void {
 export function leaveSample(): void {
   // What was chosen while looking around belongs to the sample.
   set({ sample: false, phase: 'first', records: EMPTY, prefs: ownPrefs });
-  // Wherever they had been looking around, their own app begins on its first page.
-  go('home');
+  startAfresh();
 }
 
 channel.onmessage = ({ data }) => {

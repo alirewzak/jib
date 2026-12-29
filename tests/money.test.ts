@@ -56,6 +56,12 @@ describe('parseToman', () => {
   test('rejects amounts too large to be real', () => expect(parseToman('9'.repeat(14))).toBeNull());
   test('leaves out what follows the decimal mark, so a leftover rial never makes it ten times as much', () =>
     expect(parseToman('۱٬۲۳۴٫۵')).toBe(12_340));
+  test.each([
+    // Some keyboards put the decimal mark between the groups, and some lists write parts of a hundred.
+    ['۲۵۰٫۰۰۰', 2_500_000], ['۱٫۲۵۰٫۰۰۰', 12_500_000], ['250.000', 2_500_000], ['250,000.00', 2_500_000], ['۲۵۰٬۰۰۰٫۰۰', 2_500_000], ['1,250.5', 12_500], ['۲۵۰/۰۰۰', 2_500_000],
+    // What says that it is in rial, is.
+    ['2,500,000 ریال', 2_500_000], ['۲٬۵۰۰٬۰۰۰ریال', 2_500_000], ['2,500,000 ريال', 2_500_000], ['مبلغ: 2,500,000 ﷼', 2_500_000], ['2,500,000.00 IRR', 2_500_000],
+  ])('pasted %s', (text, rial) => expect(parseToman(text)).toBe(rial));
 });
 
 /** Writes the caret as | so that a case reads like the screen. */
@@ -86,6 +92,11 @@ describe('retype', () => {
   test('a leftover rial goes away with the first edit', () => {
     expect(edit('۱۲۳٬۴۵۶٫۷', '۱۲۳٬۴۵۶٫۷8|')).toBe('۱۲۳٬۴۵۶|');
     expect(edit('۱۲۳٬۴۵۶٫۷', '۱۲۳٬۴۵۶٫|', 'deleteContentBackward')).toBe('۱۲۳٬۴۵۶|');
+  });
+  test('what is pasted is taken for what it says', () => {
+    expect(edit('', '۲۵۰٫۰۰۰|', 'insertFromPaste')).toBe('۲۵۰٬۰۰۰|');
+    expect(edit('', '250,000.00|', 'insertFromPaste')).toBe('۲۵۰٬۰۰۰|');
+    expect(edit('', '2,500,000 ریال|', 'insertFromPaste')).toBe('۲۵۰٬۰۰۰|');
   });
   test('an edit that makes it too long to be real is not taken', () => {
     const longest = toman(99_999_999_999_990);

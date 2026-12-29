@@ -22,6 +22,15 @@ function Place({ n, leaving, away, instead, onGone, children }: Omit<Stay, 'gone
   return <Staying value={stay}>{children}</Staying>;
 }
 
+/** For things that take turns at one place, such as the sheets for one message after the other: only the first of them comes from outside. */
+export function InTurn({ of, children }: { of: string; children: ReactNode }) {
+  const stay = useStay();
+  const [turn, set] = useState({ of, instead: stay.instead });
+  if (turn.of !== of) set({ of, instead: true });
+  const own = useMemo(() => ({ ...stay, instead: turn.instead }), [stay, turn.instead]);
+  return <Staying value={own}>{children}</Staying>;
+}
+
 /**
  * Keeps something on the screen after it was closed, until it has been seen leaving. What is `kept` stays even longer, out
  * of sight, and when the very same thing is opened again it comes back with everything that was typed in it.

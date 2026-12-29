@@ -11,7 +11,7 @@ import { AmountZone, calledOf, Chip, Icon, Kinds, nameOf, Patch, type Tile, Tile
 import { type Amounts, Head, OwnAmounts, People } from './people.tsx';
 import { AccountPick, DayPick, StaysSame } from './picks.tsx';
 import { newsOf, removeTxn, sayRecorded } from './record.ts';
-import { CATEGORY_ICONS, type IconName } from './shapes.ts';
+import { CATEGORY_ICONS, ICON_NAMES, type IconName } from './shapes.ts';
 import { Sheet, useChanged } from './sheet.tsx';
 import { addGroup, addTxn, change, type Data, dataOf, getState, useData, useStore } from './store.ts';
 import { closeSheet, type CostDraft, type CostStart, go, openSheet, say, type SheetState, useSave } from './ui.ts';
@@ -107,7 +107,9 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
 
   const [back, setBack] = useState(was ? Boolean(was.back) : draft?.back ?? known === 'in');
   const [amount, setAmount] = useState<Rial>(draft?.amount || (was ? sum(was.paid) : old?.amount ?? 0));
-  const [accountId, setAccountId] = useState((draft?.accountId || old?.accountId || (active.find((a) => a.id === lastAccount) ?? active[0])?.id) ?? '');
+  /** An amount that the app itself has worked out needs no question about it. */
+  const [offered, setOffered] = useState(draft?.from ? draft.amount : old?.amount);
+  const [accountId, setAccountId] = useState((draft?.accountId || old?.accountId || (active.find((a) => a.id === lastAccount) ?? active[0] ?? data.accounts[0])?.id) ?? '');
   const [day, setDay] = useState(draft?.day ?? old?.day ?? today);
   const [timed, setTimed] = useState(Boolean(draft ? draft.timed : old && hasHour(old)));
   /** As long as nobody has said an hour, this one only stands in the field. */
@@ -198,13 +200,13 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
         <button type="button" className="main" onClick={save}>{was ? 'ذخیره' : 'ثبت'}</button>
       </>
     }>
-      <AmountZone ref={field} first={!total} known={old?.amount} value={amount} onChange={setAmount} missed={asked} onEnter={() => field.current!.blur()}>
+      <AmountZone ref={field} first={!total} known={offered} value={amount} onChange={setAmount} missed={asked} onEnter={() => field.current!.blur()}>
         {known !== 'in' && <Info of="cost" />}
         {!amount && added > 0 && <p className="amount-words">جمعِ سهم‌ها {toman(added)} تومان است</p>}
         {moves.length > 0 && (
           <div className="often">
             {moves.map((m) => (
-              <button type="button" key={`${m.from}${m.to}`} onClick={() => { setPay({ from: m.from, to: m.to }); setAmount(m.amount); }}><Head group={group} id={m.from} />{called(m.from)} به {called(m.to)}، {short(m.amount)}</button>
+              <button type="button" key={`${m.from}${m.to}`} onClick={() => { setPay({ from: m.from, to: m.to }); setAmount(m.amount); setOffered(m.amount); }}><Head group={group} id={m.from} />{called(m.from)} به {called(m.to)}، {short(m.amount)}</button>
             ))}
           </div>
         )}
@@ -368,7 +370,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
       <label className="field"><span>اسمِ این جمع</span><input value={name} maxLength={40} placeholder="مثل سفر شمال، یا خالی بگذار" enterKeyHint="done" onChange={(e) => setName(e.target.value)} /></label>
       {icons ? (
         <div className="icons" role="group" aria-label="شکل">
-          {(['pizza', ...CATEGORY_ICONS] as const).map((i) => <button type="button" key={i} aria-label={i} aria-pressed={i === icon} onClick={() => setIcon(i)}><Patch icon={i} /></button>)}
+          {(['pizza', ...CATEGORY_ICONS] as const).map((i) => <button type="button" key={i} aria-label={ICON_NAMES[i]} aria-pressed={i === icon} onClick={() => setIcon(i)}><Patch icon={i} /></button>)}
         </div>
       ) : <button type="button" className="change-icon" onClick={() => setIcons(true)}><Patch icon={icon} />عوض کردنِ شکل</button>}
 

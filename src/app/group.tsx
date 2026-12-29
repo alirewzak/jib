@@ -114,11 +114,15 @@ function Standings({ group, all }: { group: Group; all: readonly Standing[] }) {
 
 function Settling({ group, moves, onShare }: { group: Group; moves: readonly Payment[]; onShare: () => void }) {
   const called = (id: string): string => calledOf(group, id);
+  const busy = useRef(false);
   const settle = async ({ from, to, amount }: Payment): Promise<void> => {
     // The money of the user is in an account, so they have to say in which one.
     if (from === ME || to === ME) return openSheet({ kind: 'cost', group: group.id, draft: { back: true, from, to, amount } });
+    if (busy.current) return;
+    busy.current = true;
     const at = now();
-    const t = await addTxn({ kind: 'out', accountId: '', amount: 0, day: at.day, time: at.time, shared: { group: group.id, paid: { [from]: amount }, parts: { [to]: amount }, back: true } });
+    const t = await addTxn({ kind: 'out', accountId: '', amount: 0, day: at.day, time: at.time, shared: { group: group.id, paid: { [from]: amount }, parts: { [to]: amount }, back: true } })
+      .finally(() => void (busy.current = false));
     sayRecorded(t, `${called(from)} ${short(amount)} تومان به ${called(to)} داد`);
   };
   return (

@@ -101,6 +101,8 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
   const changed = useChanged(name.trim(), real, mistake, active);
   const used = data.txns.some((t) => t.accountId === account.id || t.toId === account.id);
   const gap = real === null ? 0 : real - written;
+  /** Without any account in use nothing could be written down any more. */
+  const only = account.active && !data.accounts.some((a) => a.active && a.id !== account.id);
 
   const saving = useSave();
   const save = async (): Promise<void> => {
@@ -123,7 +125,7 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
   return (
     <Sheet tall title={account.name} about="account" onClose={closeSheet} unsaved={changed && 'change'} foot={
       <>
-        {!used && <button type="button" className="plain danger" onClick={() => saving(remove)}><Icon name="trash" size={20} />پاک کن</button>}
+        {!used && !only && <button type="button" className="plain danger" onClick={() => saving(remove)}><Icon name="trash" size={20} />پاک کن</button>}
         <button type="button" className="main" onClick={() => saving(save)}>ذخیره</button>
       </>
     }>
@@ -138,8 +140,10 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
         </fieldset>
       )}
       <label className="field"><span>اسم</span><input value={name} maxLength={30} onChange={(e) => setName(e.target.value)} /></label>
-      <label className="check"><input type="checkbox" checked={!active} onChange={(e) => setActive(!e.target.checked)} />
-        <span>دیگر از این حساب استفاده نمی‌کنم<small>پولش در جمع حساب نمی‌شود و موقعِ ثبت نشانش نمی‌دهم.</small></span></label>
+      {only ? <p className="hint">این تنها حسابی است که داری؛ برای کنار گذاشتنش اول یکی دیگر بساز.</p> : (
+        <label className="check"><input type="checkbox" checked={!active} onChange={(e) => setActive(!e.target.checked)} />
+          <span>دیگر از این حساب استفاده نمی‌کنم<small>پولش در جمع حساب نمی‌شود و موقعِ ثبت نشانش نمی‌دهم.</small></span></label>
+      )}
     </Sheet>
   );
 }

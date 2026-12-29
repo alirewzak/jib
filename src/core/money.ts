@@ -58,20 +58,24 @@ export function words(rial: Rial): string {
   return `${parts.join(' و ')} تومان`;
 }
 
-/** Text typed in toman to rial. Null when there is no usable number in it. A part of a toman, after the decimal mark, is left out. */
-export function parseToman(text: string): Rial | null {
-  const digits = digitsOf(text.split('٫')[0]!);
-  if (!digits) return null;
-  const t = Number(digits);
-  return t <= MAX_TOMAN ? t * 10 : null;
-}
-
 const GROUP = '٬';
 const digitsOf = (text: string): string => en(text).replace(/\D/g, '');
+/** Without a part of a toman at the end. The same mark in front of three digits only stands between groups. */
+const wholeOf = (text: string): string => text.slice(0, en(text).match(/[.٫/]\d{0,2}\D*$/)?.index);
+/** Only something that was copied from elsewhere says so. */
+const isInRial = (text: string): boolean => /ر[یي]ال|﷼|\b(?:rial|irr)/i.test(text);
+
+/** Text in toman to rial, unless it says that it is in rial. Null when there is no usable number in it. */
+export function parseToman(text: string): Rial | null {
+  const digits = digitsOf(wholeOf(text));
+  if (!digits) return null;
+  const rial = Number(digits) * (isInRial(text) ? 1 : 10);
+  return rial <= MAX_TOMAN * 10 ? rial : null;
+}
 
 /** An edit in a field that holds an amount in toman: the amount, its text in groups of three, and the place of the caret in that text. */
 export function retype(before: string, after: string, caret: number, how = ''): { rial: Rial | null; text: string; caret: number } {
-  const whole = after.split('٫')[0]!;
+  const whole = wholeOf(after);
   let left = digitsOf(whole.slice(0, caret));
   let right = digitsOf(whole.slice(caret));
   // Only a separator was rubbed out: the digit beside it goes instead.
@@ -79,11 +83,12 @@ export function retype(before: string, after: string, caret: number, how = ''): 
     if (how.endsWith('Forward')) right = right.slice(1);
     else left = left.slice(0, -1);
   }
-  const rial = parseToman(left + right);
+  const rial = isInRial(after) ? parseToman(after) : parseToman(left + right);
   if (rial === null && left + right) return { rial: parseToman(before), text: before, caret: before.length };
   const text = rial === null ? '' : toman(rial);
   // Counted from the end, because zeros at the start fall away.
   let at = text.length;
+  if (isInRial(after)) right = '';
   for (let n = right.length; n > 0; n--) at -= text[at - 1] === GROUP ? 2 : 1;
   if (text[at - 1] === GROUP) at--;
   return { rial, text, caret: Math.max(0, at) };

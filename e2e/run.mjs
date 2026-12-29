@@ -57,8 +57,28 @@ async function serve(root) {
 const latin = (text) => text.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/٬/g, '');
 const number = (text) => Number(latin(text).replace('−', '-').replace(/[^\d-]/g, ''));
 
+/**
+ * Nobody reads what has just appeared under their finger and answers it in less time than this. The app takes that for one tap,
+ * so a click close to the last one waits a little.
+ */
+function likeAFinger(page) {
+  const locator = Object.getPrototypeOf(page.locator('html'));
+  if (locator.click.slow) return;
+  const { click } = locator;
+  const last = new WeakMap();
+  locator.click = async function (options) {
+    await click.call(this, { ...options, trial: true });
+    const box = await this.boundingBox();
+    const [x, y, was] = [box.x + box.width / 2, box.y + box.height / 2, last.get(this.page())];
+    if (was && Math.hypot(x - was.x, y - was.y) < 40) await this.page().waitForTimeout(Math.max(0, 380 - (Date.now() - was.at)));
+    await click.call(this, options);
+    last.set(this.page(), { x, y, at: Date.now() });
+  };
+  locator.click.slow = true;
+}
+
 class App {
-  constructor(page) { this.page = page; }
+  constructor(page) { this.page = page; likeAFinger(page); }
   button(name, exact = false) { return this.page.getByRole('button', { name, exact }); }
   async tap(name, exact = false) { await this.button(name, exact).first().click(); }
   get sheet() { return this.page.locator('dialog[open]:not([data-leaving])'); }
@@ -693,6 +713,423 @@ const scenarios = {
     ]);
   },
 
+  /** Two quick taps that were meant as one do one thing, although after the first something else lies under the finger. */
+  async twice({ open }) {
+    const app = await open();
+    const { page } = app;
+    const quick = async (el, times = 2, apart = 110) => {
+      await page.waitForTimeout(600); // everything has come to rest
+      const { x, y, width, height } = await el.boundingBox();
+      for (let i = 0; i < times; i++) {
+        if (i) await page.waitForTimeout(apart);
+        await page.mouse.click(x + width / 2, y + height / 2);
+      }
+      await page.waitForTimeout(400);
+    };
+    await app.start({ 'سامان': '20000000', 'ملت': '5000000' });
+
+    // An account is chosen, and below it lie the pictures that save.
+    await page.locator('.nav .add').click();
+    await app.type('300000');
+    await page.waitForTimeout(600);
+    const tiles = await app.sheet.locator('.tile').evaluateAll((all) => all.map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }));
+    await app.sheet.getByRole('button', { name: /^از حسابِ/ }).click();
+    const rows = app.sheet.locator('.choices button');
+    await rows.first().waitFor();
+    let row;
+    for (const one of await rows.all()) {
+      const { x, y, width, height } = await one.boundingBox();
+      if (tiles.some(([l, t, r, b]) => x + width / 2 > l && x + width / 2 < r && y + height / 2 > t && y + height / 2 < b)) row = one;
+    }
+    assert.ok(row, 'no account lies over a picture, so this shows nothing');
+    const name = await row.locator('b').innerText();
+    await quick(row);
+    assert.equal(await app.sheet.count(), 1, 'it was saved under whatever picture lay there');
+    await app.sheet.getByRole('button', { name: `از حسابِ: ${name}` }).waitFor();
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+    await page.locator('.toast').getByText('ثبت نشد').click();
+
+    // Two without a name: the second one is still asked about.
+    await app.add(310_000, 'بعداً می‌گویم');
+    await app.add(320_000, 'بعداً می‌گویم');
+    await app.tap('اسم بگذار');
+    await app.sheet.getByText('۲ مورد مانده').waitFor();
+    await quick(app.sheet.locator('.tile').first());
+    await app.sheet.getByText('همین یکی مانده').waitFor();
+    await app.pick('هدیه');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // The button at the end of a sheet lies over the bar, and there is the one that opens the next sheet.
+    await page.locator('.nav .add').click();
+    await app.pick('جابه‌جا کردم');
+    await app.type('100000');
+    await page.evaluate(() => document.activeElement.blur());
+    await page.waitForTimeout(500);
+    await quick(app.sheet.getByRole('button', { name: 'ثبتِ جابه‌جایی' }));
+    assert.equal(await app.sheet.count(), 0, 'the second tap went through the sheet that was leaving');
+
+    // Between others: one payment is written, and not the next one, which moves up to the same place.
+    await app.go('accounts');
+    await app.tap('جمعِ تازه');
+    await app.sheet.getByLabel('اسمِ نفرِ بعد').fill('سارا، رضا، مینا');
+    await app.pick('بساز');
+    await page.locator('h1', { hasText: 'با سارا' }).waitFor();
+    await page.locator('.nav .add').click();
+    await app.type('900000');
+    await app.sheet.getByRole('group', { name: 'کی داد؟' }).getByRole('button', { name: 'رضا' }).click();
+    await app.sheet.getByRole('group', { name: 'برای کی بود؟' }).getByRole('button', { name: 'تو', exact: true }).click();
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    const pays = page.locator('.settle li');
+    assert.equal(await pays.count(), 2);
+    await quick(pays.first().getByRole('button', { name: 'داد' }));
+    assert.equal(await pays.count(), 1, 'one of them was not asked about, or none was written');
+    assert.equal(await page.locator('.row.move').count(), 1);
+    // As fast as it goes, before the first one is written.
+    await pays.first().getByRole('button', { name: 'داد' }).dblclick();
+    await page.getByText('همه صاف‌اند').waitFor();
+    assert.equal(await page.locator('.row.move').count(), 2, 'the same payment was written twice');
+
+    // A message that is not needed, and the next one is asked about at the same place.
+    await app.go('home');
+    await page.locator('.offer').getByRole('button', { name: 'وصل کن' }).click();
+    const message = (n) => `بانک نمونه\nخرید: ${n}50,000\nحساب: 40015577\nمانده: 197,550,000\n1405/10/07-09:0${n}`;
+    await app.sheet.getByLabel('متنِ پیامک').fill([1, 2, 3].map(message).join('\n###'));
+    await app.pick('همین را بخوان');
+    await app.sheet.getByText('۳ پیامکِ ناآشنا').waitFor();
+    await page.waitForTimeout(600);
+    await app.sheet.evaluate((d) => {
+      window.seen = new Set();
+      const look = () => { const now = [...document.querySelectorAll('dialog[open]')].at(-1); if (now) window.seen.add(Math.round(now.getBoundingClientRect().top)); requestAnimationFrame(look); };
+      look();
+    });
+    await quick(app.sheet.getByRole('button', { name: 'لازم نیست' }), 2, 220);
+    await app.sheet.getByText('۲ پیامکِ ناآشنا').waitFor({ timeout: 3_000 });
+    assert.equal(await page.evaluate(() => window.seen.size), 1, 'the sheet jumps from one message to the next');
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // The same button twice is twice, however quick; and what a label passes on to its box is no second tap.
+    await app.go('spending');
+    await page.locator('.months strong', { hasText: 'دی' }).waitFor();
+    await quick(page.locator('.months').getByRole('button', { name: 'ماهِ قبل' }), 3);
+    await page.locator('.months strong', { hasText: 'مهر' }).waitFor();
+    await app.go('accounts');
+    await page.locator('.card', { hasText: 'ملت' }).click();
+    const box = app.sheet.getByRole('checkbox');
+    await app.sheet.getByText('دیگر از این حساب استفاده نمی‌کنم').click();
+    assert.ok(await box.isChecked());
+    await page.waitForTimeout(500);
+    await box.click();
+    assert.ok(!(await box.isChecked()));
+  },
+
+  /** What the user says about their money stays true, whatever a message or they themselves add to it later. */
+  async truth({ open }) {
+    const app = await open();
+    const { page } = app;
+    await app.start();
+    const told = (what, amount, left, time) => `بانک نمونه\n${what}: ${amount}\nحساب: 40015577\nمانده: ${left}\n1405/10/07-${time}`;
+    const read = async (...messages) => {
+      await app.go('settings');
+      await page.locator('.item', { hasText: 'پیامکش را بچسبان' }).getByRole('button', { name: 'وصل کن' }).click();
+      await app.sheet.getByLabel('متنِ پیامک').fill(messages.join('\n###'));
+      await app.pick('همین را بخوان');
+    };
+    const later = async () => {
+      await app.sheet.locator('.ask').first().waitFor();
+      await page.keyboard.press('Escape');
+      await app.sheet.waitFor({ state: 'detached' });
+    };
+    const apart = page.locator('.notice', { hasText: 'با پیامکِ بانک نمی‌خواند' });
+    await read(told('خرید', '1,000,000', '199,000,000', '10:00'));
+    await app.pick('سامان');
+    await app.pick('وصلش کن');
+    await app.pick('بعداً');
+    await later();
+
+    // The bank has less than the app: two things were not written down. By hand and one after the other, they explain it.
+    await read(told('خرید', '500,000', '196,200,000', '10:20'));
+    await later();
+    await app.go('home');
+    await apart.waitFor();
+    await app.add(110_000, 'رفت‌وآمد');
+    await apart.waitFor();
+    await app.add(120_000, 'شام و کافه');
+    await apart.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 20_120_000);
+
+    // What is really there is typed in. The messages from before that explain it a little later do not count once more.
+    await page.clock.setSystemTime('2026-12-28T12:00:00+03:30');
+    await app.go('accounts');
+    await page.locator('.card', { hasText: 'سامان' }).click();
+    await page.getByLabel('الان واقعاً چقدر در این حساب است؟، به تومان').fill('19000000');
+    await app.sheet.getByText('۶۲۰٬۰۰۰ تومان کمتر').waitFor();
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    await read(told('خرید', '4,000,000', '192,200,000', '11:00'));
+    await later();
+    await app.go('home');
+    assert.equal(await app.pocket(), 19_500_000, 'the purchase was counted twice');
+    await page.locator('.home-b .row', { hasText: '۲۲۰٬۰۰۰' }).waitFor();
+    await read(told('خرید', '2,200,000', '190,000,000', '11:30'));
+    await later();
+    await app.go('home');
+    assert.equal(await app.pocket(), 19_500_000);
+    assert.equal(await page.locator('.home-b .row', { hasText: 'فاصله' }).count(), 0, 'nothing is missing any more');
+    assert.equal(await apart.count(), 0);
+
+    // What is bought again and again: one tap, but from the account and with the words that were chosen in this sheet.
+    for (let i = 0; i < 2; i++) await app.add(90_000, 'رفت‌وآمد');
+    await page.locator('.nav .add').click();
+    await app.sheet.getByRole('button', { name: /^یادداشت/ }).click();
+    await app.sheet.getByRole('textbox', { name: 'یادداشت' }).fill('تا فرودگاه');
+    await app.pick('تمام');
+    await app.sheet.getByRole('button', { name: /^از حسابِ/ }).click();
+    await app.sheet.locator('.choices button', { hasText: 'پولِ نقد' }).click();
+    await app.sheet.locator('.often button', { hasText: '۹۰ هزار' }).click();
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.match(await app.text('.home-b .row'), /تا فرودگاه امروز، رفت‌وآمد، پولِ نقد.*۹۰٬۰۰۰/);
+
+    // What went out turns out to have come in: it is no cost of anything any more.
+    const spent = number(await app.spentOn('رفت‌وآمد'));
+    await page.locator('.home-b .row').first().click();
+    await app.pick('پول آمد');
+    await app.pick('هدیه');
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(number(await app.spentOn('رفت‌وآمد')), spent - 90);
+
+    // The hour of something new, also of something shared.
+    await page.locator('.nav .add').click();
+    await app.type('60000');
+    await app.sheet.getByRole('button', { name: /^از حسابِ/ }).click();
+    await app.sheet.locator('.choices button', { hasText: 'سامان' }).click();
+    await app.sheet.getByRole('button', { name: /^زمان/ }).click();
+    await app.sheet.locator('input[type=time]').fill('11:45');
+    await app.sheet.getByRole('button', { name: 'زمان: امروز، ۱۱:۴۵' }).click();
+    await app.pick('دُنگی');
+    await app.sheet.getByLabel('اسمِ نفرِ بعد').fill('سارا');
+    await app.pick('ادامه');
+    await app.sheet.getByRole('button', { name: 'زمان: امروز، ۱۱:۴۵' }).click();
+    await app.sheet.locator('input[type=time]').fill('11:50');
+    await app.sheet.getByText('موجودیِ واقعیِ حساب را خودت نوشته‌ای').waitFor();
+    const had = await app.pocket();
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), had);
+  },
+
+  /** Messages that were connected to the wrong account take everything along that the app made of them, and back again. */
+  async moved({ open }) {
+    const app = await open();
+    const { page } = app;
+    await app.start({ 'سامان': '20000000', 'ملت': '5000000' });
+    const inIt = async (name) => {
+      await app.go('accounts');
+      return number(await app.text(`.card:has-text("${name}")`));
+    };
+    const connect = async (...messages) => {
+      await app.go('settings');
+      await page.locator('.item', { hasText: 'پیامکش را بچسبان' }).getByRole('button', { name: 'وصل کن' }).click();
+      await app.sheet.getByLabel('متنِ پیامک').fill(messages.join('\n###'));
+      await app.pick('همین را بخوان');
+      await app.sheet.getByText('این پیامک را یادم بده').waitFor();
+    };
+    const close = async () => {
+      await app.sheet.locator('.ask').first().waitFor();
+      await page.keyboard.press('Escape');
+      await app.sheet.waitFor({ state: 'detached' });
+    };
+    // The bank kept 1,000 toman without a word.
+    await connect('بانک نمونه\nخرید: 1,000,000\nحساب: 40015577\nمانده: 49,000,000\n1405/10/07-10:00', 'بانک نمونه\nخرید: 500,000\nحساب: 40015577\nمانده: 48,490,000\n1405/10/07-10:05');
+    await app.pick('سامان');
+    await app.pick('وصلش کن');
+    await app.pick('بعداً');
+    await close();
+    assert.deepEqual([await inIt('سامان'), await inIt('ملت')], [19_849_000, 5_000_000]);
+    await app.go('settings');
+    await page.locator('.item', { hasText: 'سامان' }).getByRole('button', { name: 'تغییر' }).click();
+    await app.pick('ملت');
+    await app.toast('رفت به حسابِ ملت');
+    assert.deepEqual([await inIt('سامان'), await inIt('ملت')], [20_000_000, 4_849_000]);
+    await app.tap('برگردان');
+    await page.locator('.toast').waitFor({ state: 'detached' });
+    assert.deepEqual([await inIt('سامان'), await inIt('ملت')], [19_849_000, 5_000_000]);
+
+    // Neither a day nor what was left is in these, and what is in the new account was typed in just now: it knows of both.
+    await connect('کیف نمونه\n120,000 ریال از کیفِ شما پرید', 'کیف نمونه\n80,000 ریال از کیفِ شما پرید');
+    await app.pick('حسابِ تازه');
+    await app.sheet.getByLabel('اسمِ حساب').fill('کیفِ پول');
+    await app.sheet.getByLabel('الان چقدر در آن است؟، به تومان').fill('700000');
+    await app.pick('وصلش کن');
+    await close();
+    assert.equal(await inIt('کیفِ پول'), 700_000);
+    await app.go('spending');
+    await page.locator('.days .row', { hasText: '۱۲٬۰۰۰' }).waitFor();
+    await page.locator('.days .row', { hasText: '۸٬۰۰۰' }).waitFor();
+  },
+
+  /** Whatever was a mistake has a way back, and what belongs to something that is over is not offered any more. */
+  async ways({ open }) {
+    const app = await open();
+    const { page } = app;
+    await app.tap('اول یک نمونه ببینم');
+    await page.locator('.purse').waitFor();
+    await app.add(75_000, 'هدیه');
+    await page.locator('.toast').getByRole('button', { name: 'برگردان' }).waitFor();
+    await app.tap('با عددهای خودم شروع کن');
+    await app.button('شروع کن').waitFor();
+    await page.locator('.toast').waitFor({ state: 'detached', timeout: 2_000 });
+    await app.start();
+    assert.equal(await app.pocket(), 20_500_000);
+
+    // Closed with something in it, and then something else is typed: now the way back would throw that away.
+    const back = page.locator('.toast', { hasText: 'ثبت نشد' });
+    await page.locator('.nav .add').click();
+    await app.type('5000');
+    await page.keyboard.press('Escape');
+    await back.waitFor();
+    await page.locator('.nav .add').click();
+    await back.waitFor();
+    await app.type('6000');
+    await back.waitFor({ state: 'detached', timeout: 2_000 });
+    await page.keyboard.press('Escape');
+    await back.getByRole('button', { name: 'برگردان' }).click();
+    assert.equal(latin(await app.sheet.locator('.digits').innerText()).replace(/\D/g, ''), '6000');
+    // Taken along into the sheet for shared costs, it is still not saved.
+    await app.pick('دُنگی');
+    await app.sheet.getByLabel('اسمِ نفرِ بعد').waitFor();
+    await page.keyboard.press('Escape');
+    await back.getByRole('button', { name: 'برگردان' }).click();
+    await app.sheet.getByLabel('اسمِ نفرِ بعد').fill('سارا');
+    await app.pick('ادامه');
+    await app.sheet.getByText('نفری ۳٬۰۰۰ تومان').waitFor();
+    await app.sheet.getByRole('button', { name: 'بستن' }).click();
+    await back.getByRole('button', { name: 'برگردان' }).click();
+    await app.sheet.getByText('نفری ۳٬۰۰۰ تومان').waitFor();
+    await page.keyboard.press('Escape');
+    await back.locator('span').last().click();
+    await back.waitFor({ state: 'detached' });
+
+    // A letter that opens a new item does nothing as long as any sheet is open.
+    await app.go('settings');
+    await app.button('عوض کن', true).click();
+    await app.sheet.locator('h2').waitFor();
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('n');
+    await page.waitForTimeout(200);
+    assert.equal(await app.sheet.count(), 1);
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // A category that is not shown can be shown again.
+    await app.go('budget');
+    const cell = page.locator('.ring-cell', { hasText: 'باشگاه' });
+    await cell.click();
+    await app.sheet.getByText('نشانش نده').click();
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await cell.count(), 0);
+    await page.getByText('دسته‌های پنهان (۱)').click();
+    await page.locator('.more .row', { hasText: 'باشگاه' }).click();
+    assert.ok(await app.sheet.getByRole('checkbox', { name: /نشانش نده/ }).isChecked());
+    await app.sheet.getByText('نشانش نده').click();
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    await cell.waitFor();
+    assert.equal(await page.getByText('دسته‌های پنهان').count(), 0);
+
+    // One account has to stay in use.
+    await app.go('accounts');
+    await page.locator('.card.cash').click();
+    await app.sheet.getByText('دیگر از این حساب استفاده نمی‌کنم').click();
+    await app.pick('ذخیره');
+    await app.sheet.waitFor({ state: 'detached' });
+    await page.locator('.card', { hasText: 'سامان' }).click();
+    await app.sheet.getByText('تنها حسابی است که داری').waitFor();
+    assert.equal(await app.sheet.getByRole('checkbox').count(), 0);
+    assert.equal(await app.sheet.getByRole('button', { name: 'پاک کن' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // A message that is not needed: said by mistake, it is asked about again, at once or whenever it is pasted again.
+    const message = 'بانک نمونه\nخرید: 2,450,000\nحساب: 40015577\nمانده: 197,550,000\n1405/10/07-10:00';
+    const paste = async () => {
+      await app.go('settings');
+      await page.locator('.item', { hasText: 'پیامکش را بچسبان' }).getByRole('button', { name: 'وصل کن' }).click();
+      await app.sheet.getByLabel('متنِ پیامک').fill(message);
+      await app.pick('همین را بخوان');
+    };
+    const asked = app.sheet.getByText('این پیامک را یادم بده');
+    await paste();
+    await asked.waitFor();
+    await app.pick('لازم نیست');
+    await app.sheet.waitFor({ state: 'detached' });
+    await page.locator('.toast', { hasText: 'این پیامک را کنار گذاشتم' }).getByRole('button', { name: 'برگردان' }).click();
+    await asked.waitFor();
+    await app.pick('لازم نیست');
+    await app.sheet.waitFor({ state: 'detached' });
+    await paste();
+    await page.locator('.toast', { hasText: 'کنار گذاشته بودی' }).getByRole('button', { name: 'باز هم بپرس' }).click();
+    await asked.waitFor();
+    // With another one to ask about, the way back stands in the sheet and not over the question.
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+    await page.locator('.toast').waitFor({ state: 'detached' });
+    await page.locator('.item', { hasText: 'پیامکش را بچسبان' }).getByRole('button', { name: 'وصل کن' }).click();
+    await app.sheet.getByLabel('متنِ پیامک').fill(`${message}\n###بانک دیگر\nخرید: 310,000\nحساب: 70015500\nمانده: 8,000,000\n1405/10/07-10:05`);
+    await app.pick('همین را بخوان');
+    await app.sheet.locator('.bubble', { hasText: '2,450,000' }).waitFor();
+    await app.pick('لازم نیست');
+    await app.sheet.locator('.bubble', { hasText: '310,000' }).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.toast').count(), 0, 'it lies over the next question');
+    await app.pick('برگردان');
+    await app.sheet.locator('.bubble', { hasText: '2,450,000' }).waitFor();
+    // Closed, and asked for again while it is still leaving: it comes back empty, for the next message.
+    await page.keyboard.press('Escape');
+    await page.locator('.item', { hasText: 'پیامکش را بچسبان' }).getByRole('button', { name: 'وصل کن' }).click();
+    await app.sheet.getByLabel('متنِ پیامک').fill(message);
+    await app.pick('همین را بخوان');
+    await asked.waitFor();
+    await app.pick('سامان');
+    await app.pick('وصلش کن');
+    await app.pick('راهش بینداز');
+    await app.pick('انجام شد، بعدی');
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+
+    // Begun and not wanted after all: it does not ask for ever.
+    await app.go('home');
+    const half = page.locator('.notice', { hasText: 'نیمه‌کاره' });
+    await half.waitFor();
+    await app.tap('بی‌خیالِ راه انداختنِ گوشی');
+    await half.waitFor({ state: 'detached' });
+
+    // Something in the app itself breaks: a sheet goes alone, and a page says so and is there again when it works.
+    await page.evaluate(() => { const real = Intl.DateTimeFormat.prototype.formatToParts; Intl.DateTimeFormat.prototype.formatToParts = () => { throw new Error('made to break'); }; window.repair = () => { Intl.DateTimeFormat.prototype.formatToParts = real; }; });
+    await page.locator('.nav .add').click();
+    await page.locator('.toast', { hasText: 'این پنجره خراب شد' }).waitFor();
+    await page.evaluate(() => window.repair());
+    await page.locator('.purse').waitFor();
+    await app.tap('بنویس چه شد');
+    await app.sheet.getByLabel('چه شد؟').fill('پنجره بسته شد');
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    await app.go('spending');
+    await page.locator('.days .row').first().waitFor();
+    await page.evaluate(() => { const real = Math.sqrt; Math.sqrt = () => { throw new Error('made to break'); }; window.repair = () => { Math.sqrt = real; }; });
+    await app.tap('تقویم');
+    await page.getByText('این صفحه باز نشد').waitFor();
+    await page.evaluate(() => window.repair());
+    await app.tap('دوباره امتحان کن');
+    await page.locator('.days .row').first().waitFor();
+    await app.go('home');
+    assert.equal(await app.pocket(), 19_755_000);
+  },
+
   /** An iPhone moves things smoothly only when nothing but place, size and opacity changes, and on a simple curve. */
   async smooth({ open }) {
     const app = await open({ prepare: (page) => page.addInitScript(() => {
@@ -1186,6 +1623,7 @@ const scenarios = {
     await page.getByLabel('برای مطمئن شدن بنویس').fill('پاک کن');
     await last.click();
     await app.button('شروع کن').waitFor();
+    assert.equal(await page.evaluate(() => location.hash), '#/home');
     await page.reload();
     await app.button('شروع کن').waitFor();
   },
@@ -1320,6 +1758,14 @@ const scenarios = {
     const shortcut = await open({ hash: '#/home?add' });
     await shortcut.start();
     await shortcut.sheet.getByText('چی شد؟').waitFor();
+    // Asked for once, and not every time the app is unlocked.
+    await shortcut.page.keyboard.press('Escape');
+    await shortcut.sheet.waitFor({ state: 'detached' });
+    await shortcut.page.reload();
+    await shortcut.unlock();
+    await shortcut.page.locator('.purse').waitFor();
+    await shortcut.page.waitForTimeout(300);
+    assert.equal(await shortcut.sheet.count(), 0);
   },
 
   /** Messages of a bank: shown once what is what, from then on they write themselves down. */
@@ -1875,6 +2321,8 @@ const scenarios = {
         assert.equal(await app.sheet.count(), inSheet, `${where}, ${name}: the tap went through`);
         assert.equal(await info.getAttribute('aria-expanded'), 'false');
       }
+      // The last tap took the bubble away, and what lies there is not tapped in the same moment.
+      await page.waitForTimeout(380);
     };
     const leave = async () => { await page.keyboard.press('Escape'); await app.sheet.waitFor({ state: 'detached' }); };
 

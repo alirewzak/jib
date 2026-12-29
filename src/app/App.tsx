@@ -11,6 +11,7 @@ import { greeting, Home } from './home.tsx';
 import { Linger, useStay } from './linger.tsx';
 import { comeIn, goAway } from './motion.ts';
 import { Nav } from './nav.tsx';
+import { BrokenApp, BrokenPage, BrokenSheet, Net } from './net.tsx';
 import { NoteSheet } from './note.tsx';
 import { forgetNotes, readNotes } from './notes.ts';
 import { Patch } from './parts.tsx';
@@ -18,7 +19,7 @@ import { Settings } from './settings.tsx';
 import { FeedSheet, JoinedSheet, SmsSheet } from './sms.tsx';
 import { Spending } from './spending.tsx';
 import { boot, leaveSample, useStore, watch } from './store.ts';
-import { kept, noting, openNew, openSheet, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
+import { kept, noting, openAsked, openNew, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
 import { update } from './update.ts';
 
 const PAGES: Record<Page, () => React.JSX.Element> = { home: Home, spending: Spending, budget: BudgetPage, accounts: AccountsPage, settings: Settings, group: GroupPage };
@@ -39,9 +40,9 @@ function sheetOf(s: SheetState): React.JSX.Element {
   }
 }
 
-const Sheets = () => <Linger of={sheet.use()} kept={kept.use()}>{sheetOf}</Linger>;
+const Sheets = () => <Linger of={sheet.use()} kept={kept.use()}>{(s) => <Net instead={() => <BrokenSheet which="sheet" place={s.kind} />}>{sheetOf(s)}</Net>}</Linger>;
 /** Above whatever sheet is open. */
-const Notes = () => <Linger of={noting.use()} kept={kept.use()}>{(start) => <NoteSheet {...start} />}</Linger>;
+const Notes = () => <Linger of={noting.use()} kept={kept.use()}>{(start) => <Net instead={() => <BrokenSheet which="note" />}><NoteSheet {...start} /></Net>}</Linger>;
 /** By then the page has come to rest. */
 const NOTES_AFTER = 1_500;
 
@@ -60,7 +61,7 @@ function Message({ of: t }: { of: ToastState }) {
     <div ref={ref} className={t.warn ? 'toast warn' : 'toast'} data-leaving={leaving || undefined} onClick={() => toast.set(null)}>
       {t.icon && <span className="play"><Patch icon={t.icon} size={20} /></span>}
       <span>{t.text}</span>
-      {t.undo && <button type="button" onClick={t.undo}>برگردان</button>}
+      {t.undo && <button type="button" onClick={t.undo}>{t.way ?? 'برگردان'}</button>}
       {t.undo && <i className="runs-out" style={{ animationDuration: `${UNDO_FOR}ms` }} aria-hidden="true" />}
     </div>
   );
@@ -93,14 +94,13 @@ function Shell() {
 
   useEffect(() => {
     const quick = (e: KeyboardEvent): void => {
-      if (e.ctrlKey || e.metaKey || e.altKey || sheet.get() || noting.get() || (e.target as HTMLElement).matches('input, textarea, select')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]:not([data-leaving])') || (e.target as HTMLElement).matches('input, textarea, select')) return;
       if (!/^[nN+د]$/.test(e.key) && e.code !== 'KeyN') return;
       e.preventDefault();
       openNew();
     };
     addEventListener('keydown', quick);
-    // From the picture of the app: a long press on it offers to write something down at once.
-    if (location.hash.endsWith('?add')) openSheet({ kind: 'entry' });
+    openAsked();
     return () => removeEventListener('keydown', quick);
   }, []);
 
@@ -110,7 +110,7 @@ function Shell() {
       <main className="main-area">
         {sample && <p className="strip"><span>این‌ها نمونه است.</span><button type="button" onClick={leaveSample}>با عددهای خودم شروع کن</button></p>}
         {fresh && <p className="strip"><span>نسخه‌ی تازه آماده است.</span><button type="button" onClick={fresh}>به‌روز کن</button></p>}
-        <Current key={page} />
+        <Net key={page} instead={(again) => <BrokenPage page={page} again={again} />}><Current /></Net>
       </main>
       <Sheets />
       <Notes />
@@ -119,7 +119,9 @@ function Shell() {
   );
 }
 
-export function App() {
+export const App = () => <Net instead={() => <BrokenApp />}><Phases /></Net>;
+
+function Phases() {
   const phase = useStore((s) => s.phase);
   const pass = offer.use();
   useEffect(() => {

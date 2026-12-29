@@ -89,10 +89,10 @@ export function Amount({ ref, first, value, onChange, onEnter, missed = 0 }: {
 /** Nothing costs less than this, so thousands were meant. In rial. */
 const FEW = 100_000;
 
-/** The amount, and below it the same in words, so that an extra or missing zero is seen. `known` is an amount that is not asked about, because it was saved before. */
+/** The amount, and below it the same in words, so that an extra or missing zero is seen. `known` is an amount that is not asked about, because it was saved before or worked out. */
 export function AmountZone({ known, missed, value, onChange, children, ...rest }: ComponentProps<typeof Amount> & { known?: Rial | undefined; missed: number; children?: ReactNode }) {
-  const [sure, setSure] = useState(known);
-  const few = value > 0 && value < FEW && value !== sure;
+  const [sure, setSure] = useState<Rial>();
+  const few = value > 0 && value < FEW && value !== sure && value !== known;
   const meant = value * 1_000;
   return (
     <div className="zone">

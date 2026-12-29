@@ -8,7 +8,7 @@ import { Lights, useGlow } from './glow.tsx';
 import { hueOf } from './hues.ts';
 import { Title } from './info.tsx';
 import { Icon, MoneyInput, MonthSwitch, Patch, Thread } from './parts.tsx';
-import { CATEGORY_ICONS } from './shapes.ts';
+import { CATEGORY_ICONS, ICON_NAMES } from './shapes.ts';
 import { Sheet, useChanged } from './sheet.tsx';
 import { addCategory, change, useData, useStore } from './store.ts';
 import { closeSheet, go, openSheet, say, useSave } from './ui.ts';
@@ -67,6 +67,7 @@ export function BudgetPage() {
   const b = budgetOf(data.categories, data.txns, month, today);
   const last = addMonths(month, -1);
   const canSuggest = month >= current && [...spentBy(data.txns, last).values()].some((v) => v > 0);
+  const away = data.categories.filter((c) => c.hidden && !b.rows.some((r) => r.category.id === c.id));
   const over = (b.left ?? 0) < 0;
   const room = b.left === null ? null : inShort(Math.abs(b.left), Math.abs(b.left));
 
@@ -100,6 +101,11 @@ export function BudgetPage() {
         {canSuggest && <button type="button" className="plain" onClick={() => openSheet({ kind: 'limits', month })}>پیشنهاد از روی خرجِ {monthName(last)}</button>}
         <button type="button" className="plain" onClick={() => openSheet({ kind: 'category', month })}><Icon name="plus" size={20} />دسته‌ی تازه</button>
       </div>
+      {away.length > 0 && (
+        <details className="more"><summary>دسته‌های پنهان ({fa(away.length)})</summary><div className="receipt">{away.map((c) => (
+          <button type="button" key={c.id} className="row" onClick={() => openSheet({ kind: 'category', id: c.id, month })}><Patch icon={c.icon} /><span className="row-main"><b>{c.name}</b></span></button>
+        ))}</div></details>
+      )}
     </div>
   );
 }
@@ -145,13 +151,13 @@ export function CategorySheet({ id, month }: { id?: string | undefined; month: M
       {asked && !name.trim() && <p className="hint warn">برای دسته یک اسم بنویس.</p>}
       {icons ? (
         <div className="icons" role="group" aria-label="شکل">
-          {CATEGORY_ICONS.map((i) => <button type="button" key={i} aria-label={i} aria-pressed={i === icon} onClick={() => setIcon(i)}><Patch icon={i} /></button>)}
+          {CATEGORY_ICONS.map((i) => <button type="button" key={i} aria-label={ICON_NAMES[i]} aria-pressed={i === icon} onClick={() => setIcon(i)}><Patch icon={i} /></button>)}
         </div>
       ) : <button type="button" className="change-icon" onClick={() => setIcons(true)}><Patch icon={icon} />عوض کردنِ شکل</button>}
       {!resale && <label className="check"><input type="checkbox" checked={essential} onChange={(e) => setEssential(e.target.checked)} />
         <span>خرجِ لازم است<small>اگر پول کم آمد، اول سراغِ دسته‌های دلخواه می‌روم.</small></span></label>}
       {old && <label className="check"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />
-        <span>نشانش نده<small>خرج‌های قبلی‌اش می‌ماند.</small></span></label>}
+        <span>نشانش نده<small>خرج‌های قبلی‌اش می‌ماند. پایینِ صفحه‌ی بودجه پیدایش می‌کنی.</small></span></label>}
     </Sheet>
   );
 }

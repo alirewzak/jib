@@ -69,22 +69,27 @@ export interface NoteStart { id?: string; place?: string }
 export const noting = cell<NoteStart | null>(null);
 const isCovered = (): boolean => sheet.get() !== null || noting.get() !== null;
 
-export interface ToastState { id: number; text: string; warn: boolean; icon?: string; undo?: () => void }
+/** `way` is what the button for `undo` says when it does not take something back. */
+export interface ToastState { id: number; text: string; warn: boolean; icon?: string; undo?: () => void; way?: string }
 export const toast = cell<ToastState | null>(null);
 let said = 0;
 export const say = (text: string, more: Partial<ToastState> = {}): void => toast.set({ id: ++said, text, warn: false, ...more });
 
 /** What there is to say when one of the two is closed as it is, because something that was typed in it is not saved. */
 const unsaved = { sheet: '', note: '' };
-export const setUnsaved = (which: keyof typeof unsaved, words: string): void => void (unsaved[which] = words);
 /** What was closed like that. For as long as the way back is offered it stays out of sight, just as it was. */
 export const kept = cell<SheetState | NoteStart | null>(null);
-let offer: ToastState | null = null;
+let offer: { toast: ToastState | null; which: keyof typeof unsaved } | null = null;
 toast.follow(() => {
-  if (!offer || toast.get() === offer) return;
+  if (!offer || toast.get() === offer.toast) return;
   offer = null;
   kept.set(null);
 });
+export function setUnsaved(which: keyof typeof unsaved, words: string): void {
+  unsaved[which] = words;
+  // The way back would now throw away what is being typed.
+  if (words && offer?.which === which) toast.set(null);
+}
 function shut(which: keyof typeof unsaved): void {
   const words = unsaved[which];
   unsaved[which] = '';
@@ -92,7 +97,7 @@ function shut(which: keyof typeof unsaved): void {
   (which === 'note' ? noting : sheet).set(null);
   if (!was || !words) return;
   say(words, { undo: reopen });
-  offer = toast.get();
+  offer = { toast: toast.get(), which };
   kept.set(was);
 }
 
@@ -198,6 +203,14 @@ export function go(page: Page, query = ''): void {
 }
 
 addEventListener('hashchange', arrive);
+
+/** A long press on the picture of the app offers to write something down at once. That was asked for once, and not each time the app is unlocked. */
+export function openAsked(): void {
+  if (!location.hash.endsWith('?add')) return;
+  history.replaceState(null, '', '#/home');
+  route.set(readRoute());
+  openSheet({ kind: 'entry' });
+}
 
 /** The button in the middle of the bar. On the page of a group, what is added belongs to that group. */
 export function openNew(): void {

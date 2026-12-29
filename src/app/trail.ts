@@ -67,6 +67,8 @@ function watchPictures(): void {
 }
 
 const mistake = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message} ${(e.stack ?? '').match(/[\w.-]+\.js:\d{1,3}:\d+/g)?.slice(0, 4).join(' ') ?? ''}` : String(e));
+/** Something in the app itself went wrong. */
+export const tellMistake = (e: unknown): void => step(clean(`error ${mistake(e)}`));
 
 export function startTrail(): void {
   let down: { x: number; y: number; name: string; clicked: boolean } | null = null;
@@ -103,8 +105,8 @@ export function startTrail(): void {
   news(noting, () => (noting.get() ? 'note' : 'note closed'));
   news({ follow: followState }, () => `app ${getState().phase}`);
 
-  addEventListener('error', (e) => step(clean(`error ${mistake(e.error ?? e.message)}`)));
-  addEventListener('unhandledrejection', (e) => step(clean(`error ${mistake(e.reason)}`)));
+  addEventListener('error', (e) => tellMistake(e.error ?? e.message));
+  addEventListener('unhandledrejection', (e) => tellMistake(e.reason));
   document.addEventListener('visibilitychange', () => step(document.hidden ? 'away' : 'back'));
   let height = 0;
   window.visualViewport?.addEventListener('resize', () => {

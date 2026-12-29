@@ -2,8 +2,8 @@ import { en } from './digits.ts';
 import { changeIn, isUnnamed, momentIn, sortNewest } from './ledger.ts';
 import { type Account, type Category, type Feed, MISC_ID, type Place, type Shape, type Txn } from './model.ts';
 import type { Rial } from './money.ts';
-import { addDays, type Day, minuteOf, type Moment, monthLen, monthName, toShamsi } from './shamsi.ts';
-import { isTyped, partsOf } from './typed.ts';
+import { addDays, type Day, minuteOf, type Moment, monthLen, monthName, sooner, toShamsi } from './shamsi.ts';
+import { isTyped, NO_HOUR, partsOf } from './typed.ts';
 
 /*
   Every bank writes its messages in its own way, so nothing here is made for one of them. A message is read as numbers with
@@ -670,6 +670,8 @@ export interface Found extends Asked { feed: Feed }
 export interface Sorted {
   fresh: Found[];
   unknown: Asked[];
+  /** Those the user does not want to be asked about. */
+  skipped: string[];
   /** How many came before, are passwords, or have nothing to do with money. */
   old: number;
   secrets: number;
@@ -722,13 +724,13 @@ const mentions = (text: string, n: number): boolean => new RegExp(`(?<!\\d)${n}(
 export function sortOut(text: string, { feeds, txns, skipped, today }: {
   feeds: readonly Feed[]; txns: Iterable<Txn>; skipped: ReadonlySet<string>; today: Day;
 }): Sorted {
-  const known = new Set(skipped);
+  const known = new Set<string>();
   for (const t of txns) {
     for (const key of t.sms ?? []) known.add(key);
     // One that was put away because another item took its message has none. It is known there.
     if (t.id.startsWith('sms-') && !(t.deleted && !t.sms)) known.add(t.id.slice(4));
   }
-  const result: Sorted = { fresh: [], unknown: [], old: 0, secrets: 0, other: 0 };
+  const result: Sorted = { fresh: [], unknown: [], skipped: [], old: 0, secrets: 0, other: 0 };
   /** What the last passwords were for, and how many messages have come since. */
   let hints: (Hint & { since: number })[] = [];
   const shopOf = (message: string, reading?: Reading): string | undefined => {
@@ -757,8 +759,11 @@ export function sortOut(text: string, { feeds, txns, skipped, today }: {
     const time = (times.get(own) ?? 0) + 1;
     times.set(own, time);
     const key = time > 1 ? `${own}-${time}` : own;
-    if (known.has(key) || (own !== cut && known.has(cut))) {
-      result.old++;
+    const keyIn = (list: ReadonlySet<string>): string | undefined => (list.has(key) ? key : own !== cut && list.has(cut) ? cut : undefined);
+    const aside = keyIn(skipped);
+    if (aside || keyIn(known)) {
+      if (keyIn(known)) result.old++;
+      else result.skipped.push(aside!);
       shopOf(message);
       continue;
     }
@@ -969,24 +974,36 @@ const CLOCKS = 5;
 const FEE_NOTE = 'کارمزدِ بانک';
 
 /** When a message happened. One that does not say so came before the next one that does, or just now. */
-const momentOf = ({ day, time }: Reading, next: Moment, now: Moment): Moment =>
-  day ? { day, time: time ?? (day === now.day ? now.time : '12:00') }
+const momentOf = ({ day, time }: Reading, next: Moment): Moment =>
+  day ? { day, time: time ?? (day === next.day ? next.time : NO_HOUR) }
     : { day: time && time > next.time ? addDays(next.day, -1) : next.day, time: time ?? next.time };
+
+/** When a message without an hour happened, if it says what was left: that tells on which side of a balance it was that is known. */
+function besideKnown({ way, amount, balance, day, time }: Reading, id: string, txns: readonly Txn[], accounts: readonly Account[]): Moment | null {
+  if (time || !day || !way || !amount || balance === null) return null;
+  const by = way === 'in' ? amount : -amount;
+  const account = accounts.find((a) => a.id === id && a.openedAt.startsWith(day));
+  const opened = account && { day, time: account.openedAt.slice(11) };
+  if (opened && account.opening + by === balance) return opened;
+  if (opened && account.opening === balance) return sooner(opened, '');
+  const typed = txns.find((t) => t.accountId === id && t.day === day && isTyped(t) && (t.left === balance || t.left! + by === balance));
+  return typed ? { day, time: typed.time } : null;
+}
 
 /** What a new account begins with: what was in it right before its first message. Null when that does not tell what is left. */
 export function startOf(reading: Reading, at: Moment): Pick<Account, 'opening' | 'openedAt'> | null {
   const { way, amount, balance } = reading;
   if (!way || !amount || balance === null) return null;
-  const { day, time } = momentOf(reading, at, at);
+  const { day, time } = momentOf(reading, at);
   return { opening: way === 'out' ? balance + amount : balance - amount, openedAt: `${day} ${time}` };
 }
 
 /** What the messages did, in the order of time. */
-function halvesOf(fresh: readonly Found[], at: Moment): Half[] {
+function halvesOf(fresh: readonly Found[], at: Moment, txns: readonly Txn[], accounts: readonly Account[]): Half[] {
   const halves: Half[] = [];
   let next = at;
   for (const { key, reading, feed, shop } of [...fresh].reverse()) {
-    next = momentOf(reading, next, at);
+    next = besideKnown(reading, feed.accountId, txns, accounts) ?? momentOf(reading, next);
     const { way, amount, balance, fee, day, time } = reading;
     if (way && amount) halves.push({ key, kind: way, accountId: feed.accountId, amount, left: balance ?? undefined, shop, fee, timed: Boolean(day && time), ...next });
   }
@@ -1082,13 +1099,15 @@ function handOut(live: readonly Txn[], nameFor: (h: Half) => Partial<Txn>) {
  * Turns messages into items. What is already written down only takes the message, and the two halves of a transfer become one move.
  * `txns` holds deleted items too: a fee that the user threw away does not come back. `categories` are those a shop may go to by itself.
  */
-export function entriesOf(fresh: readonly Found[], txns: readonly Txn[], at: Moment, categories: readonly Category[] = []): { add: NewTxn[]; change: [Txn, Partial<Txn>][] } {
+export function entriesOf(
+  fresh: readonly Found[], txns: readonly Txn[], at: Moment, categories: readonly Category[] = [], accounts: readonly Account[] = [],
+): { add: NewTxn[]; change: [Txn, Partial<Txn>][] } {
   const live = txns.filter((t) => !t.deleted);
   const add: NewTxn[] = [];
   const nameFor = (h: Half): Partial<Txn> =>
     h.fee ? { categoryId: MISC_ID, note: FEE_NOTE } : h.shop && h.kind === 'out' ? filled({ note: h.shop, categoryId: usualOf(h.shop, live, categories) }) : {};
   const { changes, change, giveOut } = handOut(live, nameFor);
-  const left = giveOut(halvesOf(fresh, at), (h) => [h]);
+  const left = giveOut(halvesOf(fresh, at, txns, accounts), (h) => [h]);
 
   /** Earlier messages without a name may be the other half of what has come now. */
   const waiting = live.filter((t): t is Txn & { kind: Way } => Boolean(t.sms?.length) && isUnnamed(t));

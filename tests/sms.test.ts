@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { type Account, type Feed, MISC_ID, type Txn } from '../src/core/model.ts';
+import { balances } from '../src/core/ledger.ts';
 import { addDays } from '../src/core/shamsi.ts';
 import { cameFrom, entriesOf, type Found, keyOf, learn, read, type Reading, sortOut, split, toldOf, wordBefore } from '../src/core/sms.ts';
+import { NO_HOUR, settled } from '../src/core/typed.ts';
 
 // Every bank, name and number here is made up.
 const TODAY = '1405-10-08';
@@ -588,7 +590,7 @@ describe('sorting what was pasted', () => {
     expect(sort(SIGNED, [feedFrom(SIGNED)], [txn({ id: `sms-${keyOf(SIGNED)}`, deleted: true })])).toMatchObject({ fresh: [{}], old: 0 });
   });
   test('a message that was skipped is not asked about again', () => {
-    expect(sort(SIGNED, [], [], [keyOf(SIGNED)])).toMatchObject({ unknown: [], old: 1 });
+    expect(sort(SIGNED, [], [], [keyOf(SIGNED)])).toMatchObject({ unknown: [], old: 0, skipped: [keyOf(SIGNED)] });
   });
   test('the same words more than once are more than one message', () => {
     const text = 'خرید: 350,000\nبلیت';
@@ -611,8 +613,8 @@ describe('a message that the phone writes twice', () => {
   const cut = 'بانک نمونه\nخرید با رمز پویا: 350,000-\nحساب: \nمانده: 900,000\n-12:00';
   const feeds = [feedFrom(whole), feedFrom(cut)];
   const keys = (text: string[], txns: Txn[] = [], skipped: string[] = [], known = feeds) => {
-    const { fresh, unknown, old } = sort(text.join('\n###'), known, txns, skipped);
-    return [fresh.map((f) => f.key), unknown.map((f) => f.key), old];
+    const found = sort(text.join('\n###'), known, txns, skipped);
+    return [found.fresh.map((f) => f.key), found.unknown.map((f) => f.key), found.old + found.skipped.length];
   };
 
   test('is one message, whichever of the two comes first, and the whole one is read', () => {
@@ -628,6 +630,10 @@ describe('a message that the phone writes twice', () => {
       }
     }
     expect(keys([whole], [txn({ sms: [keyOf(cut)] })])).toEqual([[], [], 1]);
+  });
+  test('one that was skipped is named as it is known, so that it can be asked about after all', () => {
+    expect(sort(whole, feeds, [], [keyOf(cut)]).skipped).toEqual([keyOf(cut)]);
+    expect(sort(whole, feeds, [], [keyOf(whole)]).skipped).toEqual([keyOf(whole)]);
   });
   test('two messages that differ only in a long number are still two', () => {
     const second = whole.replace('۴۰۰۱۵۵۷۷', '۴۰۰۱۵۵۸۸');
@@ -652,7 +658,34 @@ describe('what is written down', () => {
     expect(place(null, null)).toEqual([TODAY, '10:00']);
     expect(place(null, '09:30')).toEqual([TODAY, '09:30']);
     expect(place(null, '23:30')).toEqual(['1405-10-07', '23:30']);
-    expect(place('1405-10-05', null)).toEqual(['1405-10-05', '12:00']);
+    expect(place('1405-10-05', null)).toEqual(['1405-10-05', NO_HOUR]);
+  });
+  test('a message that says its day but no hour came before the next one of that day', () => {
+    const list = [got('a', one, 'in', 5, '1405-10-05', null), got('b', one, 'out', 6, '1405-10-05', '13:00'), got('c', one, 'out', 7, '1405-10-05', null)];
+    expect(entriesOf(list, [], at).add.map((t) => [t.id, t.time])).toEqual([['sms-a', '13:00'], ['sms-b', '13:00'], ['sms-c', NO_HOUR]]);
+  });
+  describe('on the day an account was added, what was left tells whether a message without an hour was before that', () => {
+    const account = (extra: Partial<Account> = {}): Account => ({ ...base(), id: 'one', type: 'account', name: 'یک', opening: 100_000_000, openedAt: '1405-10-05 21:00', active: true, order: 0, ...extra });
+    const told = (key: string, amount: number, balance: number) => got(key, one, 'out', amount, '1405-10-05', null, { balance });
+    const left = (a: Account, list: Found[], txns: Txn[] = []): number | undefined => {
+      const { add, change } = entriesOf(list, txns, at, [], [a]);
+      const changed = new Map(change.map(([t, patch]) => [t.id, patch]));
+      const all = [...txns.map((t) => ({ ...t, ...changed.get(t.id) })), ...add.map((t, i): Txn => ({ ...t, type: 'txn', updatedAt: 9e9, by: 'a', createdAt: 9e9 + i }))];
+      return balances([a], [...all.filter((t) => !settled([a], all).some((s) => s.id === t.id)), ...settled([a], all)].filter((t) => !t.deleted)).get('one');
+    };
+    test('it goes on from the first balance', () => expect(left(account(), [told('a', 2_000_000, 98_000_000)])).toBe(98_000_000));
+    test('the first balance knew of it already', () => expect(left(account(), [told('a', 2_000_000, 100_000_000)])).toBe(100_000_000));
+    test('some before and some after', () => {
+      const list = [told('a', 5_000_000, 103_000_000), told('b', 3_000_000, 100_000_000), told('c', 2_000_000, 98_000_000), told('d', 1_000_000, 97_000_000)];
+      expect(left(account(), list)).toBe(97_000_000);
+      expect(left(account(), list.slice(1, 3))).toBe(98_000_000);
+    });
+    test('the same for a balance that was typed in later', () => {
+      const typed = txn({ id: 'typed', kind: 'out', amount: 10_000_000, left: 90_000_000, day: '1405-10-05', time: '15:00' });
+      const a = account({ openedAt: '1405-10-01 08:00' });
+      expect(left(a, [told('a', 4_000_000, 90_000_000)], [typed])).toBe(90_000_000);
+      expect(left(a, [told('a', 4_000_000, 86_000_000)], [typed])).toBe(86_000_000);
+    });
   });
   test('a message that does not say when came before the next one that does', () => {
     const list = [got('a', one, 'in', 5, '1405-10-03', '09:00'), got('b', one, 'out', 6, null, null), got('c', one, 'out', 7, '1405-10-05', '13:00'), got('d', one, 'out', 8, null, null)];

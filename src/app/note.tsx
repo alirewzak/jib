@@ -52,6 +52,9 @@ export function NoteSheet({ id, place }: NoteStart) {
   const field = useRef<HTMLTextAreaElement>(null);
   const added = useRef(new Map<string, Bytes>());
   const latest = useRef(pictures);
+  /** Words may still be typed while a picture is being read. */
+  const said = useRef({ text, kind });
+  useEffect(() => void (said.current = { text, kind }), [text, kind]);
   /** Large pictures take a moment. Saving waits for them. */
   const reading = useRef(Promise.resolve());
 
@@ -79,6 +82,7 @@ export function NoteSheet({ id, place }: NoteStart) {
 
   const save = (): void => saving(async () => {
     await reading.current;
+    const { text, kind } = said.current;
     if (!text.trim() && !latest.current.length) {
       setMissed((n) => n + 1);
       field.current!.focus({ preventScroll: true });

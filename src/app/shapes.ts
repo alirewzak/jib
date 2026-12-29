@@ -76,7 +76,14 @@ export const SHAPES = {
 export type IconName = keyof typeof SHAPES;
 
 /** Offered when the user makes or edits a category. */
-export const CATEGORY_ICONS: readonly IconName[] = [
+export const CATEGORY_ICONS = [
   'basket', 'car', 'coffee', 'users', 'home-heart', 'health', 'dumbbell', 'shirt', 'wifi', 'gift', 'shapes', 'food', 'cake', 'bus', 'bike', 'fuel',
   'plane', 'book', 'study', 'pill', 'scissors', 'tools', 'phone', 'laptop', 'game', 'music', 'camera', 'baby', 'pet', 'home', 'card', 'briefcase',
-];
+] as const satisfies readonly IconName[];
+/** What they are called for somebody who does not see them. */
+export const ICON_NAMES: Record<(typeof CATEGORY_ICONS)[number] | 'pizza', string> = {
+  basket: 'سبدِ خرید', car: 'ماشین', coffee: 'فنجان', users: 'چند نفر', 'home-heart': 'خانه با قلب', health: 'قلب و نبض', dumbbell: 'دمبل', shirt: 'پیراهن',
+  wifi: 'اینترنت', gift: 'کادو', shapes: 'شکل‌ها', food: 'غذا', cake: 'کیک', bus: 'اتوبوس', bike: 'دوچرخه', fuel: 'پمپِ بنزین', plane: 'هواپیما', book: 'کتاب',
+  study: 'کلاهِ دانشگاه', pill: 'دارو', scissors: 'قیچی', tools: 'ابزار', phone: 'گوشی', laptop: 'لپ‌تاپ', game: 'دسته‌ی بازی', music: 'موسیقی', camera: 'دوربین',
+  baby: 'بچه', pet: 'پنجه‌ی حیوان', home: 'خانه', card: 'کارتِ بانک', briefcase: 'کیف', pizza: 'پیتزا',
+};

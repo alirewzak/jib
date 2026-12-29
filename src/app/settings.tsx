@@ -124,18 +124,21 @@ export function FaceSheet({ onClose }: { onClose: () => void }) {
 
 function FilePassSheet({ text, onClose }: { text: string; onClose: () => void }) {
   const [pass, setPass] = useState('');
+  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   return (
     <Sheet tall title="رمزِ این فایل" about="filePass" onClose={onClose}>
       <form onSubmit={(e) => {
         e.preventDefault();
-        void bringIn(text, pass).then((r) => { onClose(); say(newsOf(r)); }, (x) => setProblem(fileProblem(x)));
+        if (busy) return;
+        setBusy(true);
+        void bringIn(text, pass).then((r) => { onClose(); say(newsOf(r)); }, (x) => { setBusy(false); setProblem(fileProblem(x)); });
       }}>
         <p className="soft">این فایل مالِ یک شروعِ جداست. رمزِ همان دستگاه را بزن. بعد از یکی شدن نگاه کن حسابی دو بار نیامده باشد.</p>
         <PassName />
         <PassField label="رمزِ فایل" value={pass} onChange={setPass} first />
         {problem && <p className="hint warn" role="alert">{problem}</p>}
-        <button type="submit" className="main wide">باز کن</button>
+        <button type="submit" className="main wide" disabled={busy}>{busy ? 'کمی صبر کن…' : 'باز کن'}</button>
       </form>
     </Sheet>
   );

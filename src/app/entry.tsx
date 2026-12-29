@@ -34,7 +34,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   const [kind, setKind] = useState<Txn['kind']>(old?.kind ?? 'out');
   const [amount, setAmount] = useState<Rial>(old?.amount ?? 0);
   const [fee, setFee] = useState<Rial | null>(old?.fee ?? null);
-  const [accountId, setAccountId] = useState(old?.accountId ?? (active.find((a) => a.id === lastAccount) ?? active[0])?.id ?? '');
+  const [accountId, setAccountId] = useState(old?.accountId ?? (active.find((a) => a.id === lastAccount) ?? active[0] ?? data.accounts[0])?.id ?? '');
   /** Whether that is what the user said, or only what the app begins with. */
   const [chosen, setChosen] = useState(false);
   const [toId, setToId] = useState(old?.toId ?? active.find((a) => a.id !== accountId)?.id ?? '');

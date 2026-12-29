@@ -8,13 +8,14 @@ import { type Asked, cameFrom, entriesOf, hidesCodes, learn, read, type Reading,
 import { nextName } from './accounts.tsx';
 import type { Hue } from './hues.ts';
 import { Info, Title } from './info.tsx';
+import { InTurn, useStay } from './linger.tsx';
 import { Jib } from './mascot.tsx';
 import { Icon, Item, Kinds, MoneyInput, nameOf, Patch } from './parts.tsx';
 import { takeFile } from './platform.ts';
 import { newsOf, showMoved } from './record.ts';
 import { Sheet } from './sheet.tsx';
 import { change, type Data, dataOf, getState, newAccount, newFeed, recordSms, setPrefs, useData, useStore } from './store.ts';
-import { cell, closeSheet, openSheet, say, sheet } from './ui.ts';
+import { cell, closeSheet, openSheet, say, sheet, toast } from './ui.ts';
 
 /** The phone writes this before each message, so that they can be told apart. */
 export const CUT = '###';
@@ -38,6 +39,8 @@ interface Pile {
   joined?: string | undefined;
   /** All of it happened by then: after that the user typed in what is left. Without this, by now. */
   until?: { day: Day; time: string } | undefined;
+  /** The one before this was put aside. */
+  aside?: string | undefined;
   /** The message that is being asked about, and how many are left with it. */
   asked: Asked;
   left: number;
@@ -54,19 +57,19 @@ function askNames(first: readonly string[]): void {
 }
 
 /** Writes down every message of a known account, then asks about the others one after the other. */
-export async function take(text: string, so: Pick<Pile, 'written' | 'ids' | 'joined' | 'until'> = { written: 0, ids: [] }): Promise<void> {
+export async function take(text: string, so: Pick<Pile, 'written' | 'ids' | 'joined' | 'until' | 'aside'> = { written: 0, ids: [] }): Promise<void> {
   const { records, prefs, today } = getState();
-  const { feeds, categories } = dataOf(records);
+  const { feeds, categories, accounts } = dataOf(records);
   const txns = allTxns();
   const found = sortOut(text, { feeds, txns, skipped: new Set(prefs.smsSkipped), today });
-  const { add, change: changed } = entriesOf(found.fresh, txns, so.until ?? now(), categories);
+  const { add, change: changed } = entriesOf(found.fresh, txns, so.until ?? now(), categories, accounts);
   if (add.length || changed.length) await recordSms(add, changed);
   const written = so.written + found.fresh.length;
   const ids = [...so.ids, ...add.map((t) => t.id)];
 
   const [next] = found.unknown;
   if (next) {
-    pile.set({ text, written, ids, joined: so.joined, until: so.until, asked: next, left: found.unknown.length });
+    pile.set({ text, written, ids, joined: so.joined, until: so.until, aside: so.aside, asked: next, left: found.unknown.length });
     if (sheet.get()?.kind !== 'sms') openSheet({ kind: 'sms' });
     return;
   }
@@ -85,9 +88,18 @@ export async function take(text: string, so: Pick<Pile, 'written' | 'ids' | 'joi
   }
   // The last one was put aside.
   if (pile.get()) return closeSheet();
+  if (found.skipped.length && !found.old) return say('این پیامک را کنار گذاشته بودی', { icon: 'message', way: 'باز هم بپرس', undo: () => void askAgain(found.skipped, text) });
   say(!text.trim() ? 'چیزی کپی نشده؛ اول پیامکِ بانک را کپی کن'
-    : found.old ? 'پیامکِ تازه‌ای نبود؛ همه از قبل نوشته شده'
+    : found.old ? `پیامکِ تازه‌ای نبود؛ ${found.skipped.length ? 'هر چه لازم بود' : 'همه'} از قبل نوشته شده`
       : found.secrets ? 'این پیامکِ رمز بود؛ نگهش نداشتم' : 'در این متن پیامکِ بانکی پیدا نکردم', { icon: 'message' });
+}
+
+/** Asks after all about messages that the user had put aside. */
+async function askAgain(keys: readonly string[], text: string, so?: Pick<Pile, 'written' | 'ids' | 'joined' | 'until'>): Promise<void> {
+  try {
+    await setPrefs({ smsSkipped: getState().prefs.smsSkipped.filter((k) => !keys.includes(k)) });
+    await take(text, so && { written: so.written, ids: so.ids, joined: so.joined, until: so.until });
+  } catch { /* the store has already said so */ }
 }
 
 /** What the file of the phone tells about how the phone was set up. */
@@ -99,12 +111,16 @@ async function seePhone(text: string): Promise<void> {
   else if (works.length || (hidden && prefs.codesShown)) await setPrefs({ codesShown: false, guideAt: 0, guideDone: [...prefs.guideDone, ...works] });
 }
 
+let tries = 0;
 /** Has to be called straight from a tap: only then does a phone hand over what was copied. */
 export async function takeCopied(): Promise<void> {
+  const mine = ++tries;
   let text: string;
   try {
     text = await navigator.clipboard.readText();
   } catch {
+    // Tapped twice: the phone turns down the first, and still asks for the second.
+    if (mine !== tries) return;
     if (sheet.get()?.kind !== 'sms') openSheet({ kind: 'sms' });
     return say('گوشی اجازه نداد؛ انگشتت را روی کادر نگه دار و خودت بچسبان', { warn: true });
   }
@@ -168,7 +184,7 @@ const NEW = 'new';
 /** What a tap has just opened must not lie below the edge. */
 const intoSight = (it: HTMLElement | null): void => it?.scrollIntoView({ block: 'nearest' });
 
-function Ask({ asked: { key: id, text, reading, shop }, left, work }: { asked: Asked; left: number; work: (job: () => Promise<void>) => void }) {
+function Ask({ asked: { key: id, text, reading, shop }, left, aside, work }: { asked: Asked; left: number; aside?: string | undefined; work: (job: () => Promise<void>) => void }) {
   const data = useData();
   const today = useStore((s) => s.today);
   const own = data.accounts.filter((a) => a.active && a.id !== CASH_ID);
@@ -227,7 +243,7 @@ function Ask({ asked: { key: id, text, reading, shop }, left, work }: { asked: A
       const old = data.feeds.find((f) => f.accountId === account && f.frame === frame && f.mark === (mark ?? undefined));
       const ways = [...shape.ways, ...(old?.shape?.ways ?? []).filter((w) => w.words !== shape.ways[0]?.words)];
       const feed = newFeed({ accountId: account, frame, shape: { ...shape, ways }, ...(brand ? { brand } : {}), ...(mark ? { mark } : {}), ...(word ? { word } : {}) }, old);
-      const { add, change: changed } = entriesOf([{ key: id, text, reading: said, feed, ...(shop ? { shop } : {}) }], allTxns(), when, data.categories);
+      const { add, change: changed } = entriesOf([{ key: id, text, reading: said, feed, ...(shop ? { shop } : {}) }], allTxns(), when, data.categories, data.accounts);
       /** What is in the new account was typed in just now, and knows of every message there is. */
       const typed = fresh !== null && !start;
       await recordSms(typed ? add.map((t) => ({ ...t, early: true as const })) : add, changed, fresh ? [fresh, feed] : [feed]);
@@ -239,9 +255,11 @@ function Ask({ asked: { key: id, text, reading, shop }, left, work }: { asked: A
     });
   };
   const skip = (): void => work(async () => {
-    await setPrefs({ smsSkipped: [...getState().prefs.smsSkipped, id] });
     const rest = pile.get();
-    if (rest) await take(rest.text, rest);
+    await setPrefs({ smsSkipped: [...getState().prefs.smsSkipped, id] });
+    if (rest) await take(rest.text, { ...rest, aside: id });
+    // With another one to ask about, the way back stands above that: a notice would lie over the question.
+    if (!pile.get() && !toast.get()?.warn) say('این پیامک را کنار گذاشتم', { icon: 'message', undo: () => void askAgain([id], rest?.text ?? text, { written: 0, ids: [], until: rest?.until }) });
   });
 
   const lacks = missed > 0 && (amount === null ? 'مبلغ را در پیامک نشانم بده.' : !way ? 'بگو پول رفت یا آمد.' : !accountId ? 'بگو مالِ کدام حساب است.' : isNew && !name.trim() ? 'اسمِ حسابِ تازه را بنویس.' : null);
@@ -253,7 +271,8 @@ function Ask({ asked: { key: id, text, reading, shop }, left, work }: { asked: A
       </>
     }>
       <div className="lesson" key={id}>
-        {left > 1 && <p className="ask-sub">{fa(left)} پیامکِ ناآشنا هست؛ یکی‌یکی می‌پرسم.</p>}
+        {aside ? <p className="ask-sub">قبلی را کنار گذاشتم. <button type="button" className="link" onClick={() => work(() => askAgain([aside], pile.get()?.text ?? text, pile.get() ?? undefined))}>برگردان</button></p>
+          : left > 1 && <p className="ask-sub">{fa(left)} پیامکِ ناآشنا هست؛ یکی‌یکی می‌پرسم.</p>}
         <Bubble text={text} spots={shown.spots} at={at} chosen={spot} onSpot={tapSpot} />
         <div className="facts">
           {ROLES.map((r) => {
@@ -313,16 +332,20 @@ function Paste() {
 }
 
 export function SmsSheet() {
-  const now = pile.use();
+  const { leaving } = useStay();
+  const asked = pile.use();
+  const [now, setNow] = useState(asked);
+  // What was asked stays on the sheet while it leaves, but is over by then: the next one may be there already.
+  if (!leaving && now !== asked) setNow(asked);
   const busy = useRef(false);
-  useEffect(() => () => pile.set(null), []);
+  useEffect(() => (leaving ? undefined : () => pile.set(null)), [leaving]);
   const work = (job: () => Promise<void>): void => {
     if (busy.current) return;
     busy.current = true;
     // When it cannot be stored, the store has already said so, and what was chosen is still there.
     void job().catch(() => {}).then(() => void (busy.current = false));
   };
-  return now ? <Ask key={now.asked.key} asked={now.asked} left={now.left} work={work} /> : <Paste />;
+  return <InTurn of={now?.asked.key ?? ''}>{now ? <Ask key={now.asked.key} asked={now.asked} left={now.left} aside={now.aside} work={work} /> : <Paste />}</InTurn>;
 }
 
 /** After the first account was connected. */
@@ -425,6 +448,14 @@ export function SmsGroup() {
   );
 }
 
+/** Says that the phone is not set up yet. Whoever does not want that after all is not told for ever. */
+const Unfinished = ({ icon, way, word, children }: { icon: string; way: string; word?: string; children: ReactNode }) => (
+  <div className="with-x">
+    <button type="button" className="notice" onClick={() => openSheet(word ? { kind: 'guide', word } : { kind: 'guide' })}><Patch icon={icon} /><span>{children}</span><b>{way}</b></button>
+    <button type="button" className="round" aria-label="بی‌خیالِ راه انداختنِ گوشی" onClick={() => void setPrefs({ guideAt: 0, codesShown: false })}><Icon name="x" size={20} /></button>
+  </div>
+);
+
 /** Part of the first page: an offer as long as nothing is connected, then the one button that is needed. */
 export function SmsBox() {
   const data = useData();
@@ -434,8 +465,8 @@ export function SmsBox() {
       <>
         <div className="with-info"><button type="button" className="read-sms" onClick={() => void takeCopied()}><Patch icon="message" size={20} /><span>پیامک‌های تازه را بخوان</span></button><Info of="readSms" /></div>
         {codesShown
-          ? <button type="button" className="notice" onClick={() => openSheet({ kind: 'guide', word: CODE_WORD })}><Patch icon="lock" /><span>گوشی خودِ رمزها را هم در فایل می‌نویسد</span><b>درستش کن</b></button>
-          : guideAt > 0 && <button type="button" className="notice" onClick={() => openSheet({ kind: 'guide' })}><Patch icon="phone" /><span>راه انداختنِ گوشی نیمه‌کاره است</span><b>ادامه بده</b></button>}
+          ? <Unfinished icon="lock" way="درستش کن" word={CODE_WORD}>گوشی خودِ رمزها را هم در فایل می‌نویسد</Unfinished>
+          : guideAt > 0 && <Unfinished icon="phone" way="ادامه بده">راه انداختنِ گوشی نیمه‌کاره است</Unfinished>}
       </>
     );
   }

@@ -83,9 +83,15 @@ export async function giveText(text: string): Promise<'shared' | 'copied' | 'no'
 /** Lets the user choose one file and returns its text. With a kind of file given, a phone goes straight to its files and does not offer photos. */
 export function takeFile(accept = ''): Promise<string | null> {
   return new Promise((resolve) => {
-    const input = Object.assign(document.createElement('input'), { type: 'file', accept });
-    input.onchange = () => void (input.files?.[0]?.text() ?? Promise.resolve(null)).then(resolve);
-    input.oncancel = () => resolve(null);
+    // Part of the page for as long as it takes: some phones forget one that is not.
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept, hidden: true });
+    document.body.append(input);
+    const done = (text: string | null): void => {
+      input.remove();
+      resolve(text);
+    };
+    input.onchange = () => void (input.files?.[0]?.text() ?? Promise.resolve(null)).then(done, () => done(null));
+    input.oncancel = () => done(null);
     input.click();
   });
 }
