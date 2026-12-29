@@ -3,6 +3,7 @@
 // node e2e/run.mjs backup     only the ones named
 // WIDTHS=360,390 node e2e/run.mjs looks     only these sizes
 // ENGINE=webkit node e2e/run.mjs start      in the engine of an iPhone, once `npx playwright-core install webkit` was run
+// DIST=folder node e2e/run.mjs start        another build than the one in dist
 // All names and numbers here are made up.
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,6 +14,7 @@ import { chromium, webkit } from 'playwright-core';
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const SAFARI = process.env.ENGINE === 'webkit';
+const DIST = process.env.DIST ?? 'dist';
 const WIDTHS = (process.env.WIDTHS ?? '').split(',').filter(Boolean).map(Number);
 const PASS = 'made-up-pass';
 const START = '2026-12-28T10:00:00+03:30'; // Monday, 7 Dey 1405
@@ -805,7 +807,7 @@ const scenarios = {
       look();
     });
     await quick(app.sheet.getByRole('button', { name: 'لازم نیست' }), 2, 220);
-    await app.sheet.getByText('۲ پیامکِ ناآشنا').waitFor({ timeout: 3_000 });
+    await app.sheet.locator('.bubble', { hasText: '250,000' }).waitFor({ timeout: 3_000 });
     assert.equal(await page.evaluate(() => window.seen.size), 1, 'the sheet jumps from one message to the next');
     await page.keyboard.press('Escape');
     await app.sheet.waitFor({ state: 'detached' });
@@ -1711,22 +1713,38 @@ const scenarios = {
 
   async update({ open, own }) {
     const next = mkdtempSync(join(tmpdir(), 'jib-e2e-'));
-    cpSync('dist', next, { recursive: true });
-    writeFileSync(join(next, 'sw.js'), readFileSync('dist/sw.js', 'utf8').replace(/const VERSION = '[^']+'/, "const VERSION = 'next'"));
-    writeFileSync(join(next, 'index.html'), readFileSync('dist/index.html', 'utf8').replace('<title>Jib</title>', '<title>Jib, new</title>'));
+    cpSync(DIST, next, { recursive: true });
+    writeFileSync(join(next, 'sw.js'), readFileSync(join(DIST, 'sw.js'), 'utf8').replace(/const VERSION = '[^']+'/, "const VERSION = 'next'"));
+    writeFileSync(join(next, 'index.html'), readFileSync(join(DIST, 'index.html'), 'utf8').replace('<title>Jib</title>', '<title>Jib, new</title>'));
     const site = await own();
     const app = await open({ url: site.url });
     const { page } = app;
     await app.start();
-    await page.evaluate(() => navigator.serviceWorker.ready);
+    // Another device, on which nothing was begun yet. A file of the new version is refused there until it is updated.
+    const other = await open({ url: site.url });
+    for (const one of [app, other]) await one.page.evaluate(() => navigator.serviceWorker.ready);
     site.root = next;
-    await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
-    await page.getByText('نسخه‌ی تازه آماده است.').waitFor();
+    for (const one of [app, other]) await one.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+    const told = page.getByText('نسخه‌ی تازه آماده است.');
+    await other.button('به‌روز کن').waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await told.count(), 0, 'the page moved away from under the finger');
+    await app.go('spending');
+    await told.waitFor();
     assert.equal(await page.title(), 'Jib', 'changed under the hands of the user');
+    await other.tap('به‌روز کن');
+    await other.page.waitForFunction(() => document.title === 'Jib, new');
+    // Locked, it can be done as well.
+    await page.reload();
+    await page.getByLabel('رمز', { exact: true }).waitFor();
+    assert.equal(await page.title(), 'Jib');
     await app.tap('به‌روز کن');
+    await page.waitForFunction(() => document.title === 'Jib, new');
     await page.getByLabel('رمز', { exact: true }).waitFor();
     assert.equal(await page.title(), 'Jib, new');
     await app.unlock();
+    await page.locator('.days').first().waitFor();
+    await app.go('home');
     await page.locator('.purse').waitFor();
     assert.equal(await app.pocket(), 20_500_000);
     assert.deepEqual(await page.evaluate(() => caches.keys()), ['jib-next']);
@@ -2703,7 +2721,7 @@ function audit() {
 
 const wanted = process.argv.slice(2);
 const names = Object.keys(scenarios).filter((n) => !wanted.length || wanted.includes(n));
-const site = await serve('dist');
+const site = await serve(DIST);
 const browser = await (SAFARI ? webkit.launch() : chromium.launch({ channel: 'msedge' }));
 /** On Windows the engine of Safari adds the zoom of the screen to every page, so a page has to be asked for in its own measure. */
 const zoom = await (async () => {
@@ -2754,7 +2772,7 @@ async function run(name) {
     };
     return fresh();
   };
-  const own = async () => { const s = await serve('dist'); sites.push(s); return s; };
+  const own = async () => { const s = await serve(DIST); sites.push(s); return s; };
   const begun = Date.now();
   try {
     await scenarios[name]({ open, own, site });

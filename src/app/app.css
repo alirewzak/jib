@@ -886,7 +886,8 @@ input:not([type='checkbox'], [type='radio']):focus-visible, select:focus-visible
 /* ---- Before the app opens ---- */
 
 /* The box of the large face is wider than a phone, although nothing is drawn there. */
-.gate { overflow-x: clip; display: flex; flex-direction: column; justify-content: center; gap: 16px; max-inline-size: 430px; min-block-size: 100dvh; margin-inline: auto; padding: calc(28px + env(safe-area-inset-top, 0px)) 24px calc(28px + var(--below)); }
+.gate { position: relative; overflow-x: clip; display: flex; flex-direction: column; justify-content: center; gap: 16px; max-inline-size: 430px; min-block-size: 100dvh; margin-inline: auto; padding: calc(28px + env(safe-area-inset-top, 0px)) 24px calc(28px + var(--below)); }
+.gate > .strip { position: absolute; inset-inline: 24px; inset-block-start: calc(10px + env(safe-area-inset-top, 0px)); margin: 0; animation: rise .3s ease-out; }
 .gate form { display: grid; gap: 16px; }
 .gate .name { font-size: var(--t44); font-weight: 800; line-height: 1.2; text-align: center; }
 .gate > .link { align-self: center; }

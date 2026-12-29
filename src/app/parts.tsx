@@ -9,6 +9,7 @@ import { hueOf } from './hues.ts';
 import { type IconName, SHAPES } from './shapes.ts';
 import { type Data, useStore } from './store.ts';
 import { openSheet } from './ui.ts';
+import { update } from './update.ts';
 
 /** Drawn in one of five sizes: 14, 16, 20, 22 or 26. A small one has a stronger line, so that all of them look equally heavy. */
 export function Icon({ name, size = 22 }: { name: string; size?: 14 | 16 | 20 | 22 | 26 }) {
@@ -21,6 +22,17 @@ export function Icon({ name, size = 22 }: { name: string; size?: 14 | 16 | 20 | 
 
 /** A picture on a drop of coloured glass. The colour belongs to the picture, so it is the same everywhere. */
 export const Patch = ({ icon, size = 22 }: { icon: string; size?: ComponentProps<typeof Icon>['size'] }) => <span className="patch" data-hue={hueOf(icon)}><Icon name={icon} size={size} /></span>;
+
+/**
+ * Says that a newer version is there, wherever changing to it throws nothing away. In the pages of the app it takes up room, so it
+ * comes with the next page only: nothing moves away from under a finger.
+ */
+export function NewVersion({ above = false }: { above?: boolean }) {
+  const now = update.use();
+  const [before] = useState(() => now);
+  const change = above ? now : before;
+  return change && <p className="strip"><span>نسخه‌ی تازه آماده است.</span><button type="button" onClick={change}>به‌روز کن</button></p>;
+}
 
 /** A row of a settings group. */
 export const Item = ({ icon, title, note, children }: { icon: string; title: string; note?: ReactNode; children?: ReactNode }) => (

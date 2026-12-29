@@ -14,13 +14,12 @@ import { Nav } from './nav.tsx';
 import { BrokenApp, BrokenPage, BrokenSheet, Net } from './net.tsx';
 import { NoteSheet } from './note.tsx';
 import { forgetNotes, readNotes } from './notes.ts';
-import { Patch } from './parts.tsx';
+import { NewVersion, Patch } from './parts.tsx';
 import { Settings } from './settings.tsx';
 import { FeedSheet, JoinedSheet, SmsSheet } from './sms.tsx';
 import { Spending } from './spending.tsx';
 import { boot, leaveSample, useStore, watch } from './store.ts';
 import { kept, noting, openAsked, openNew, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
-import { update } from './update.ts';
 
 const PAGES: Record<Page, () => React.JSX.Element> = { home: Home, spending: Spending, budget: BudgetPage, accounts: AccountsPage, settings: Settings, group: GroupPage };
 
@@ -81,7 +80,6 @@ function Toast() {
 function Shell() {
   const { page, query } = useRoute();
   const sample = useStore((s) => s.sample);
-  const fresh = update.use();
   const Current = PAGES[page];
   useEffect(() => () => { greeting.due = true; }, []);
   useEffect(() => {
@@ -109,7 +107,7 @@ function Shell() {
       <Nav page={page} filtered={query.size > 0} />
       <main className="main-area">
         {sample && <p className="strip"><span>این‌ها نمونه است.</span><button type="button" onClick={leaveSample}>با عددهای خودم شروع کن</button></p>}
-        {fresh && <p className="strip"><span>نسخه‌ی تازه آماده است.</span><button type="button" onClick={fresh}>به‌روز کن</button></p>}
+        <NewVersion key={`new ${page}`} />
         <Net key={page} instead={(again) => <BrokenPage page={page} again={again} />}><Current /></Net>
       </main>
       <Sheets />

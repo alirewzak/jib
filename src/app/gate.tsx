@@ -5,7 +5,7 @@ import { canUseFace } from '../vault/face.ts';
 import { WrongPass } from '../vault/vault.ts';
 import { nextName } from './accounts.tsx';
 import { Jib, type Mood } from './mascot.tsx';
-import { Icon, MoneyInput } from './parts.tsx';
+import { Icon, MoneyInput, NewVersion } from './parts.tsx';
 import { faceName, isApple, isInstalled, takeFile } from './platform.ts';
 import { fileProblem, InstallSteps, PassAdvice, PassField, PassName, passProblem } from './settings.tsx';
 import { prepareFace, showSample, start, startFromFile, unlock, unlockWithFace, useStore, wipe } from './store.ts';
@@ -51,6 +51,7 @@ export function First() {
 
   return (
     <main className="gate">
+      {(step === 'hello' || step === 'file') && <NewVersion above />}
       {step === 'hello' && (
         <>
           <Doorman greet />
@@ -165,6 +166,7 @@ export function Lock() {
   };
   return (
     <main className="gate">
+      <NewVersion above />
       <Doorman mood={busy ? 'thinking' : pass ? 'shy' : problem ? 'sorry' : 'asleep'} no={wrong} />
       <h1 className="name">جیب</h1>
       <form onSubmit={(e) => { e.preventDefault(); void open(); }}>
