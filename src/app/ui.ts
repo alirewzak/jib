@@ -71,6 +71,14 @@ const isCovered = (): boolean => sheet.get() !== null || noting.get() !== null;
 let placed = false;
 /** A step back that was asked for below and has not arrived yet. */
 let stepping = 0;
+/** The page that was asked for in the meantime. That step would undo it, so it waits for the step. */
+let next = '';
+function stepped(): void {
+  clearTimeout(stepping);
+  stepping = 0;
+  if (next) location.hash = next;
+  next = '';
+}
 const takePlace = (): void => {
   history.pushState(null, '');
   placed = true;
@@ -84,7 +92,7 @@ function leavePlace(): void {
   if (!placed || isCovered()) return;
   placed = false;
   clearTimeout(stepping);
-  stepping = window.setTimeout(() => { stepping = 0; }, 600);
+  stepping = window.setTimeout(stepped, 600);
   history.back();
 }
 export function closeSheet(): void {
@@ -100,10 +108,8 @@ export function closeNote(): void {
   leavePlace();
 }
 addEventListener('popstate', () => {
-  if (stepping) {
-    clearTimeout(stepping);
-    stepping = 0;
-  } else {
+  if (stepping) stepped();
+  else {
     placed = false;
     (noting.get() ? noting : sheet).set(null);
   }
@@ -158,6 +164,7 @@ export function go(page: Page, query = ''): void {
   }
   // A link in a sheet leads on from the page below it, not from the sheet.
   if (placed) location.replace(to);
+  else if (stepping) next = to;
   else location.hash = to;
 }
 

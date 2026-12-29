@@ -66,7 +66,11 @@ class App {
   /** The number on the pocket runs to its value; what is read out is exact from the start. */
   async pocket() { return number(await this.page.locator('.have').getAttribute('aria-label')); }
   async pocketSays(part) { await this.page.locator(`.have[aria-label*="${part}"]`).waitFor(); }
-  async go(hash) { await this.page.evaluate((h) => { location.hash = `/${h}`; }, hash); }
+  /** Nobody gets from one button to the next in less time than this. */
+  async go(hash) {
+    await this.page.waitForTimeout(60);
+    await this.page.evaluate((h) => { location.hash = `/${h}`; }, hash);
+  }
   async toast(part) { await this.page.locator('.toast', { hasText: part }).waitFor(); }
   async text(selector) { return (await this.page.locator(selector).first().innerText()).replace(/\s+/g, ' '); }
   /** What the page says about one category under "where it went". */
@@ -482,6 +486,17 @@ const scenarios = {
     await page.waitForTimeout(200);
     await page.locator('.only').waitFor({ timeout: 2_000 });
 
+    // A page that is asked for in the same moment a sheet closes: the step back of the sheet does not undo it.
+    await app.go('home');
+    await page.locator('.nav .add').click();
+    await app.sheet.waitFor();
+    await page.evaluate(() => { document.querySelector('dialog[open] .round').click(); document.querySelector('.tab-budget').click(); });
+    await page.locator('.rings').waitFor({ timeout: 2_000 });
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => location.hash), '#/budget');
+    await page.goBack();
+    await page.locator('.purse').waitFor({ timeout: 2_000 });
+
     // On an iPhone a swipe along the edge must find nothing old to bring back.
     const iphone = await open({ userAgent: IPHONE });
     await iphone.tap('اول یک نمونه ببینم');
@@ -499,9 +514,15 @@ const scenarios = {
     // The page answers again as soon as a sheet begins to leave, and not only when it is gone.
     await iphone.page.locator('.nav .add').click();
     await iphone.sheet.waitFor();
-    await iphone.page.keyboard.press('Escape');
-    await iphone.page.locator('.tab-budget').click({ timeout: 200 });
-    await iphone.page.locator('.rings').waitFor();
+    const [leaving, answers] = await iphone.page.evaluate(async () => {
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      for (let i = 0; i < 50 && !document.querySelector('dialog[data-leaving]'); i++) await null;
+      const tab = document.querySelector('.tab-budget');
+      const { left, top, width, height } = tab.getBoundingClientRect();
+      return [document.querySelectorAll('dialog[data-leaving]').length, tab.contains(document.elementFromPoint(left + width / 2, top + height / 2))];
+    });
+    assert.equal(leaving, 1);
+    assert.ok(answers, 'the page waits until the sheet is gone');
   },
 
   /** A finger that lands near the edge of a button, and rests as long as a thumb does, is answered. */
@@ -604,7 +625,7 @@ const scenarios = {
     const edge = height - keys;
     const typing = () => page.evaluate(() => document.activeElement.inputMode === 'numeric');
     const room = () => app.sheet.evaluate((d) => d.style.getPropertyValue('--keyboard'));
-    const atRest = () => app.sheet.evaluate((d) => Promise.all(d.getAnimations().map((a) => a.finished)).then(() => {}));
+    const atRest = (who = app) => who.sheet.evaluate((d) => Promise.all(d.getAnimations().map((a) => a.finished)).then(() => {}));
     /** Every place the sheet has been in, from now until told. */
     const watch = async () => {
       await app.sheet.evaluate((d) => {
@@ -709,6 +730,7 @@ const scenarios = {
       await laptop.page.keyboard.press(key);
       assert.equal(await field.inputValue(), text, `after ${key}`);
     }
+    await atRest(laptop);
     const [seen, typed] = await laptop.sheet.evaluate((d) => {
       const digits = d.querySelector('.digits');
       const pen = document.createElement('canvas').getContext('2d');
@@ -841,7 +863,7 @@ const scenarios = {
     };
     const save = async (app) => {
       await app.go('settings');
-      if (app === phone && !SAFARI) {
+      if (app === phone) {
         await app.tap('بساز', true);
         await app.toast('گوشی قبول نکرد');
         assert.equal(await app.page.evaluate(() => window.asked % 2), 1);
@@ -1449,13 +1471,9 @@ const scenarios = {
     const group = page.locator('.group', { hasText: 'مشکل‌ها و ایده‌ها' });
     const fresh = group.locator('.row:not(details .row)');
     const note = page.locator('dialog.over:not([data-leaving])');
-    /** The file as it goes out: shared from a phone, downloaded on a laptop. */
+    /** The file as it is shared. */
     const take = async (name) => {
       const button = group.getByRole('button', { name, exact: true });
-      if (SAFARI) {
-        const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
-        return { name: download.suggestedFilename(), text: readFileSync(await download.path(), 'latin1') };
-      }
       const before = await page.evaluate(() => window.given.length);
       await button.click();
       await page.waitForFunction((n) => window.given.length > n, before);
@@ -1520,16 +1538,14 @@ const scenarios = {
     await fresh.nth(1).waitFor();
     assert.deepEqual(await fresh.locator('b').allInnerTexts(), ['یک نمودار هم باشد', 'the screen jumped']);
     assert.match(await fresh.nth(1).innerText(), /ثبتِ خرج و درآمد.*۱ عکس/s);
-    if (!SAFARI) {
-      await page.evaluate(() => { window.refuse = 'AbortError'; });
-      await group.getByRole('button', { name: 'بگیر', exact: true }).click();
-      await page.waitForFunction(() => window.refuse === undefined);
-      await page.waitForTimeout(200);
-      assert.equal(await fresh.count(), 2, 'a file that was turned down counts as given');
-      await page.evaluate(() => { window.refuse = 'NotAllowedError'; });
-      await group.getByRole('button', { name: 'بگیر', exact: true }).click();
-    }
-    const file = await take(SAFARI ? 'بگیر' : 'آماده است؛ بگیر');
+    await page.evaluate(() => { window.refuse = 'AbortError'; });
+    await group.getByRole('button', { name: 'بگیر', exact: true }).click();
+    await page.waitForFunction(() => window.refuse === undefined);
+    await page.waitForTimeout(200);
+    assert.equal(await fresh.count(), 2, 'a file that was turned down counts as given');
+    await page.evaluate(() => { window.refuse = 'NotAllowedError'; });
+    await group.getByRole('button', { name: 'بگیر', exact: true }).click();
+    const file = await take('آماده است؛ بگیر');
     assert.match(file.name, /^Jib-1405-10-07-\d{4}\.pdf$/);
     assert.ok(file.text.startsWith('%PDF-'));
     assert.ok(file.text.split('/Subtype /Image').length > 2, 'the page with the words, and the picture');
@@ -1542,21 +1558,19 @@ const scenarios = {
     assert.equal(await fresh.count(), 0);
     await group.getByText('قبلاً گرفته‌ای').click();
     assert.equal(await group.locator('details .row').count(), 2);
-    if (!SAFARI) {
-      // A file that waits for its tap belongs to the button it was made with, and to no other.
-      await group.getByRole('button', { name: 'بنویس', exact: true }).click();
-      await note.getByRole('textbox').fill('a third one');
-      await note.getByRole('button', { name: 'ثبت', exact: true }).click();
-      await fresh.waitFor();
-      await page.evaluate(() => { window.refuse = 'NotAllowedError'; });
-      await group.getByRole('button', { name: 'بگیر', exact: true }).click();
-      await group.getByRole('button', { name: 'آماده است؛ بگیر' }).waitFor();
-      const again = await take('این‌ها را دوباره بگیر');
-      assert.ok(again.text.includes('the screen jumped') && !again.text.includes('a third one'), 'the wrong file went out');
-      await fresh.click();
-      await note.getByRole('button', { name: 'پاک کن', exact: true }).click();
-      await note.waitFor({ state: 'detached' });
-    }
+    // A file that waits for its tap belongs to the button it was made with, and to no other.
+    await group.getByRole('button', { name: 'بنویس', exact: true }).click();
+    await note.getByRole('textbox').fill('a third one');
+    await note.getByRole('button', { name: 'ثبت', exact: true }).click();
+    await fresh.waitFor();
+    await page.evaluate(() => { window.refuse = 'NotAllowedError'; });
+    await group.getByRole('button', { name: 'بگیر', exact: true }).click();
+    await group.getByRole('button', { name: 'آماده است؛ بگیر' }).waitFor();
+    const again = await take('این‌ها را دوباره بگیر');
+    assert.ok(again.text.includes('the screen jumped') && !again.text.includes('a third one'), 'the wrong file went out');
+    await fresh.click();
+    await note.getByRole('button', { name: 'پاک کن', exact: true }).click();
+    await note.waitFor({ state: 'detached' });
 
     // Once the app is really used they are locked like everything else, and are still there the next time.
     assert.ok((await onDisk()).some(([, text]) => text.includes('the screen jumped')));
@@ -2026,7 +2040,7 @@ async function run(name) {
   const open = async ({ width = 390, height = 844, url = site.url, hash = '', prepare, userAgent, reducedMotion = 'no-preference' } = {}) => {
     const phone = width < 700;
     const context = await browser.newContext({
-      viewport: { width: Math.round(width * zoom), height: Math.round(height * zoom) }, isMobile: phone && !SAFARI, hasTouch: phone && !SAFARI,
+      viewport: { width: Math.round(width * zoom), height: Math.round(height * zoom) }, isMobile: phone && !SAFARI, hasTouch: phone,
       locale: 'fa-IR', timezoneId: 'Asia/Tehran', userAgent, reducedMotion,
     });
     contexts.push(context);
