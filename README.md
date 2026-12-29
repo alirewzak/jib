@@ -7,6 +7,7 @@ A personal money app in Persian. It is an offline web app: nothing leaves the de
 - Messages of a bank: the user shows once which number is what, then the next ones are written down by themselves. From a message with a password only the name of the shop is used, and the phone takes the password out before it writes anything down. Of the others only the numbers and the few words around them are kept, locked like everything else
 - Costs that several people share, on a journey, at lunch or in a flat: who paid, for whom it was, equally or with an own amount for each, and at the end who gives whom how much with as few payments as possible. In the books of the user only the own part is spent
 - Two devices are made the same with a backup file that is locked too
+- A small "i" beside every part says what it is for. From there, or from the settings, the user writes down what went wrong or an idea, with pictures; all of it goes out as one PDF, together with the last taps before it, and those hold no name and no amount
 
 The app: https://alirewzak.github.io/jib/ (the branch `gh-pages` holds the finished site)
 

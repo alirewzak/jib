@@ -1542,6 +1542,21 @@ const scenarios = {
     assert.equal(await fresh.count(), 0);
     await group.getByText('قبلاً گرفته‌ای').click();
     assert.equal(await group.locator('details .row').count(), 2);
+    if (!SAFARI) {
+      // A file that waits for its tap belongs to the button it was made with, and to no other.
+      await group.getByRole('button', { name: 'بنویس', exact: true }).click();
+      await note.getByRole('textbox').fill('a third one');
+      await note.getByRole('button', { name: 'ثبت', exact: true }).click();
+      await fresh.waitFor();
+      await page.evaluate(() => { window.refuse = 'NotAllowedError'; });
+      await group.getByRole('button', { name: 'بگیر', exact: true }).click();
+      await group.getByRole('button', { name: 'آماده است؛ بگیر' }).waitFor();
+      const again = await take('این‌ها را دوباره بگیر');
+      assert.ok(again.text.includes('the screen jumped') && !again.text.includes('a third one'), 'the wrong file went out');
+      await fresh.click();
+      await note.getByRole('button', { name: 'پاک کن', exact: true }).click();
+      await note.waitFor({ state: 'detached' });
+    }
 
     // Once the app is really used they are locked like everything else, and are still there the next time.
     assert.ok((await onDisk()).some(([, text]) => text.includes('the screen jumped')));

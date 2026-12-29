@@ -71,14 +71,15 @@ const mistake = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.me
 export function startTrail(): void {
   let down: { x: number; y: number; name: string; clicked: boolean } | null = null;
   addEventListener('pointerdown', (e) => {
-    down = { x: e.clientX, y: e.clientY, name: nameOf(e.target), clicked: false };
+    const onButton = e.target instanceof Element && e.target.closest(PRESSED);
+    down = onButton ? { x: e.clientX, y: e.clientY, name: nameOf(e.target), clicked: false } : null;
     watchPictures();
   }, { capture: true, passive: true });
   addEventListener('click', (e) => {
     if (down) down.clicked = true;
     step(`tap ${nameOf(e.target)} at ${Math.round(e.clientX)},${Math.round(e.clientY)}`);
   }, { capture: true, passive: true });
-  // A finger that came and went without a tap: it scrolled, or the button lost it.
+  // A finger that came down on a button and went without a tap: it scrolled, or the button lost it.
   for (const type of ['pointerup', 'pointercancel'] as const) {
     addEventListener(type, (e) => {
       const was = down;

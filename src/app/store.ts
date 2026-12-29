@@ -276,7 +276,8 @@ export async function bringIn(text: string, pass?: string): Promise<{ added: num
 
 export async function wipe(): Promise<void> {
   await clearAll(db);
-  await clearAll(await notesDisk());
+  // Should this fail, nobody can open them any more: their key is gone with the rest.
+  await notesDisk().then(clearAll).catch(() => {});
   channel.postMessage('wiped');
   vault = null;
   set({ phase: 'first', records: EMPTY, face: false, prefs: PREFS, broken: 0 });

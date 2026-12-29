@@ -136,35 +136,38 @@ function NoteRow({ note }: { note: Note }) {
   );
 }
 
+/** What was not given to anybody yet, and what was. */
+type Which = 'fresh' | 'old';
+
 /** Everything that was written down about the app, and the file with it. */
 export function NotesGroup() {
   const all = notes.use();
-  const [busy, setBusy] = useState(false);
-  /** A finished file that the phone did not take yet: it wants a tap of its own for it. */
-  const [ready, setReady] = useState<{ file: File; of: readonly Note[] } | null>(null);
-  const fresh = all.filter((n) => !n.given);
-  const old = all.filter((n) => n.given);
+  const [busy, setBusy] = useState<Which | null>(null);
+  /** A finished file that the phone did not take yet: it wants a tap of its own for it, on the same button. */
+  const [ready, setReady] = useState<{ file: File; which: Which } | null>(null);
+  const lists: Record<Which, readonly Note[]> = { fresh: all.filter((n) => !n.given), old: all.filter((n) => n.given) };
+  const { fresh, old } = lists;
   useEffect(() => void readNotes().catch(() => {}), []);
   useEffect(() => setReady(null), [all]);
 
-  const give = async (which: readonly Note[]): Promise<void> => {
+  const give = async (which: Which): Promise<void> => {
     if (busy) return;
-    setBusy(true);
+    setBusy(which);
     try {
-      const made = ready ?? { file: await reportOf(which), of: which };
-      const how = await giveFile(made.file);
-      if (how === 'again') return setReady(made);
+      const file = ready?.which === which ? ready.file : await reportOf(lists[which]);
+      const how = await giveFile(file);
+      if (how === 'again') return setReady({ file, which });
       setReady(null);
       if (how === 'no') return;
-      await markGiven(made.of);
-      say('فایل را گرفتی؛ این موردها رفت زیرِ «قبلاً گرفته‌ای»', { icon: 'check' });
+      if (which === 'fresh') await markGiven(fresh);
+      say(which === 'old' ? 'فایل را گرفتی' : 'فایل را گرفتی؛ این موردها رفت زیرِ «قبلاً گرفته‌ای»', { icon: 'check' });
     } catch {
       say('فایل ساخته نشد. یک بارِ دیگر بزن.', { warn: true });
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
-  const word = busy ? 'کمی صبر کن…' : ready ? 'آماده است؛ بگیر' : 'بگیر';
+  const word = (which: Which, usual: string): string => (busy === which ? 'کمی صبر کن…' : ready?.which === which ? 'آماده است؛ بگیر' : usual);
 
   return (
     <section className="paper group">
@@ -175,7 +178,7 @@ export function NotesGroup() {
       {fresh.map((n) => <NoteRow key={n.id} note={n} />)}
       {fresh.length > 0 && (
         <Item icon="file" title="همه در یک فایل" note={`${fa(fresh.length)} موردِ تازه`}>
-          <button type="button" className="main" disabled={busy} onClick={() => void give(fresh)}>{word}</button>
+          <button type="button" className="main" disabled={busy !== null} onClick={() => void give('fresh')}>{word('fresh', 'بگیر')}</button>
         </Item>
       )}
       {(fresh.length > 0 || old.length > 0) && (
@@ -196,7 +199,7 @@ export function NotesGroup() {
         <details className="more">
           <summary>قبلاً گرفته‌ای ({fa(old.length)})</summary>
           {old.map((n) => <NoteRow key={n.id} note={n} />)}
-          <button type="button" className="link" disabled={busy} onClick={() => void give(old)}>{ready ? word : 'این‌ها را دوباره بگیر'}</button>
+          <button type="button" className="link" disabled={busy !== null} onClick={() => void give('old')}>{word('old', 'این‌ها را دوباره بگیر')}</button>
         </details>
       )}
     </section>
