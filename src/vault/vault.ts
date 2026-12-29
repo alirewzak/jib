@@ -40,7 +40,7 @@ async function lockKey(raw: Bytes, pass: string, vaultId: string, rounds: number
   return { app: 'jib', v: 1, vaultId, salt: toB64(salt), rounds, key: toB64(sealed) };
 }
 
-async function unlockKey(head: Head, pass: string): Promise<Bytes> {
+async function unlockKey(head: Omit<Head, 'v'>, pass: string): Promise<Bytes> {
   const key = await passKey(pass, fromB64(head.salt), head.rounds);
   try {
     return await open(key, fromB64(head.key), label.key(head.vaultId));
@@ -109,12 +109,14 @@ export async function loadRecords(db: Disk, vault: Vault): Promise<{ records: Re
   return { records, broken: rows.length - records.length };
 }
 
-interface BackupFile extends Head { data: string }
+/** Files have a version of their own. The first app does not know what is in one of the second, and refuses it. */
+const FILE = 2;
+interface BackupFile extends Omit<Head, 'v'> { v: 1 | typeof FILE; data: string }
 
 /** Everything in one locked text file. It is both the backup and the way to bring data to another device. */
 export async function makeFile(db: Disk, vault: Vault, records: readonly Rec[]): Promise<string> {
   const { head } = (await headOf(db))!;
-  const file: BackupFile = { ...head, data: toB64(await seal(vault.key, encode(records), label.file(head.vaultId))) };
+  const file: BackupFile = { ...head, v: FILE, data: toB64(await seal(vault.key, encode(records), label.file(head.vaultId))) };
   return JSON.stringify(file);
 }
 
@@ -126,7 +128,7 @@ function parseFile(text: string): BackupFile {
     throw new BadFile();
   }
   if (file?.app !== 'jib') throw new BadFile();
-  if (file.v !== 1) throw new BadFile(file.v > 1);
+  if (file.v !== 1 && file.v !== FILE) throw new BadFile(file.v > FILE);
   if (![file.vaultId, file.salt, file.key, file.data].every((x) => typeof x === 'string')) throw new BadFile();
   return file;
 }
@@ -149,8 +151,9 @@ export async function openFile(text: string, how: { vault: Vault; pass?: string 
 
 /** First run on a second device: takes over the lock and the data of a backup file. */
 export async function adoptFile(db: Disk, text: string, pass: string): Promise<{ vault: Vault; records: Rec[] }> {
-  const { data, ...head } = parseFile(text);
-  const raw = await unlockKey(head, pass);
-  const records = await readData({ ...head, data }, await dataKey(raw));
-  return { vault: await begin(db, head, raw, () => records), records };
+  const file = parseFile(text);
+  const raw = await unlockKey(file, pass);
+  const records = await readData(file, await dataKey(raw));
+  const { data: _data, ...head } = file;
+  return { vault: await begin(db, { ...head, v: 1 }, raw, () => records), records };
 }

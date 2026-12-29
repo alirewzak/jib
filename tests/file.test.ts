@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, test } from 'vitest';
 import type { Rec, Txn } from '../src/core/model.ts';
-import { type Disk, openDb } from '../src/vault/db.ts';
+import { type Disk, openDb, readLocal } from '../src/vault/db.ts';
 import {
   adoptFile, BadFile, changePass, createVault, loadRecords, makeFile, openFile, openVault, WrongPass,
 } from '../src/vault/vault.ts';
@@ -70,6 +70,23 @@ describe('backup file', () => {
     const vault = await createVault(db, 'abcdef', FAST);
     const newer = JSON.stringify({ ...JSON.parse(await makeFile(db, vault, [])), v: 99 });
     await expect(openFile(newer, { vault })).rejects.toMatchObject({ newer: true });
+  });
+
+  test('the first version of the app refuses a new file, and the new app reads an old one', async () => {
+    // It knows nothing of shared costs and of messages, and would get the sums wrong without a word.
+    const vault = await createVault(db, 'abcdef', FAST);
+    const file = JSON.parse(await makeFile(db, vault, [txn('a')]));
+    expect(file.v).toBe(2);
+    const old = JSON.stringify({ ...file, v: 1 });
+    expect(await openFile(old, { vault })).toEqual([txn('a')]);
+    for (const text of [old, JSON.stringify(file)]) {
+      const other = await openDb(`other-${++count}`);
+      expect((await adoptFile(other, text, 'abcdef')).records).toEqual([txn('a')]);
+      // What lies on the device keeps its form; only the file is another one.
+      expect((await readLocal(other)).head).toMatchObject({ v: 1 });
+      expect(JSON.parse(await makeFile(other, await openVault(other, 'abcdef'), [])).v).toBe(2);
+    }
+    for (const v of [0, '1', null]) await expect(openFile(JSON.stringify({ ...file, v }), { vault })).rejects.toMatchObject({ newer: false });
   });
 
   test('a large history still fits', async () => {

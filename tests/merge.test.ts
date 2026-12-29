@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import type { Rec, Txn } from '../src/core/model.ts';
+import { limitAt } from '../src/core/ledger.ts';
+import { type Account, CASH_ID, type Category, DEFAULT_CATEGORIES, type Rec, type Txn } from '../src/core/model.ts';
 import { checkCode, merge, touch } from '../src/core/merge.ts';
 
 const txn = (id: string, updatedAt: number, by: string, extra: Partial<Txn> = {}): Txn => ({
@@ -74,6 +75,57 @@ describe('merge', () => {
     const gone = touch(start, { deleted: true }, 'phone', 5);
     expect(get(merge([gone], [start]).records, 'a').deleted).toBe(true);
     expect(get(merge([start], [gone]).records, 'a').deleted).toBe(true);
+  });
+});
+
+describe('what the app put there by itself on the first day', () => {
+  const food = (updatedAt: number, by: string, extra: Partial<Category> = {}): Category => ({ ...DEFAULT_CATEGORIES[0]!, type: 'category', updatedAt, by, order: 0, limits: {}, ...extra });
+  const cash = (updatedAt: number, by: string, openedAt: string, extra: Partial<Account> = {}): Account => ({ type: 'account', id: CASH_ID, updatedAt, by, name: 'پولِ نقد', opening: 0, openedAt, active: true, order: 0, ...extra });
+  /** The same from both sides, and nothing more from doing it again. */
+  const joined = <R extends Rec>(a: R, b: R): R => {
+    const [one, two] = [merge([a], [b]), merge([b], [a])];
+    expect(two.records).toEqual(one.records);
+    expect(merge(one.records, [b]).records).toEqual(one.records);
+    expect(merge(one.records, [a]).records).toEqual(one.records);
+    return one.records[0] as R;
+  };
+
+  test('never wins over what somebody set, however much later the app was started again', () => {
+    const set = touch(food(1_000, 'phone'), { limits: { '1405-09': 50_000_000 } }, 'phone', 2_000);
+    expect(limitAt(joined(set, food(9_000, 'laptop')), '1405-09')).toBe(50_000_000);
+    expect(joined(touch(food(1_000, 'phone'), { hidden: true }, 'phone', 2_000), food(9_000, 'laptop')).hidden).toBe(true);
+    // Bringing the backup into the fresh start is a change, the other way round it is none.
+    expect(merge([food(9_000, 'laptop')], [set]).changed).toBe(1);
+    expect(merge([set], [food(9_000, 'laptop')]).changed).toBe(0);
+  });
+  test('the cash somebody counted stays, and so does what became of it since', () => {
+    const counted = cash(1_000, 'phone', '1405-09-10 09:00', { opening: 20_000_000 });
+    expect(joined(counted, cash(9_000, 'laptop', '1405-09-20 20:00'))).toMatchObject({ opening: 20_000_000, openedAt: '1405-09-10 09:00' });
+    const corrected = touch(cash(1_000, 'phone', '1405-09-10 09:00'), { opening: 7_000_000 }, 'phone', 2_000);
+    expect(joined(corrected, cash(9_000, 'laptop', '1405-09-20 20:00')).opening).toBe(7_000_000);
+  });
+  test('when nobody touched either of them, nothing is counted as changed and nobody seems to have touched it', () => {
+    const one = joined(food(1_000, 'phone'), food(9_000, 'laptop'));
+    expect(one).not.toHaveProperty('past');
+    expect(merge([food(1_000, 'phone')], [food(9_000, 'laptop')])).toMatchObject({ added: 0, changed: 0 });
+    // What was set on a third device before all of that still comes through.
+    const set = touch(food(500, 'watch'), { limits: { '1405-09': 1 } }, 'watch', 600);
+    expect(limitAt(joined(one, set), '1405-09')).toBe(1);
+  });
+  test('empty cash counts from the first of the two starts, so nothing paid from it is forgotten', () => {
+    const early = cash(1_000, 'phone', '1405-09-10 09:00');
+    const late = cash(9_000, 'laptop', '1405-09-20 20:00');
+    expect(joined(early, late)).toEqual(early);
+    expect(merge([late], [early]).changed).toBe(0);
+  });
+  test('what somebody set on both sides goes by the time, as everything else', () => {
+    const phone = touch(food(1, 'phone'), { limits: { '1405-09': 5 } }, 'phone', 10);
+    const laptop = touch(food(2, 'laptop'), { limits: { '1405-09': 7 } }, 'laptop', 20);
+    expect(limitAt(joined(phone, laptop), '1405-09')).toBe(7);
+  });
+  test('a category of their own is nothing the app put there', () => {
+    const own = (updatedAt: number, by: string, name: string): Category => food(updatedAt, by, { id: 'own', name });
+    expect(joined(own(1, 'phone', 'قدیم'), own(5, 'laptop', 'تازه'))).toMatchObject({ name: 'تازه', past: [{ name: 'قدیم' }] });
   });
 });
 
