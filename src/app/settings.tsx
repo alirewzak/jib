@@ -60,9 +60,9 @@ function PassSheet({ onClose }: { onClose: () => void }) {
       await newPass(from, one);
       onClose();
       say('رمز عوض شد');
-    } catch {
+    } catch (e) {
       setBusy(false);
-      setProblem('رمزِ فعلی درست نیست.');
+      setProblem(e instanceof WrongPass ? 'رمزِ فعلی درست نیست.' : 'ذخیره نشد. جای خالیِ دستگاه را نگاه کن و دوباره بزن.');
     }
   };
   return (
@@ -138,7 +138,7 @@ function FilePassSheet({ text, onClose }: { text: string; onClose: () => void })
         <PassName />
         <PassField label="رمزِ فایل" value={pass} onChange={setPass} first />
         {problem && <p className="hint warn" role="alert">{problem}</p>}
-        <button type="submit" className="main wide" disabled={busy}>{busy ? 'کمی صبر کن…' : 'باز کن'}</button>
+        <button type="submit" className="main wide" disabled={busy || !pass}>{busy ? 'کمی صبر کن…' : 'باز کن'}</button>
       </form>
     </Sheet>
   );

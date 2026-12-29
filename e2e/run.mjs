@@ -1537,6 +1537,8 @@ const scenarios = {
 
     const laptop = await open({ width: 1366, height: 768 });
     await bring(laptop, 'از دستگاهِ دیگرم فایل دارم', first);
+    await laptop.page.getByRole('heading', { name: 'رمزِ همان دستگاه' }).waitFor();
+    assert.equal(await laptop.button('باز کن', true).isDisabled(), true, 'nothing is typed yet');
     await laptop.page.getByLabel('رمز', { exact: true }).fill('not-the-pass');
     await laptop.tap('باز کن', true);
     await laptop.page.getByRole('alert').filter({ hasText: 'رمز درست نیست' }).waitFor();

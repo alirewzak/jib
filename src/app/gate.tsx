@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BANKS } from '../core/model.ts';
 import type { Rial } from '../core/money.ts';
 import { canUseFace } from '../vault/face.ts';
@@ -32,7 +32,8 @@ export function First() {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
-  useEffect(() => title.current?.focus(), [step]);
+  // Before anything can be typed, or the first letters would go to the title.
+  useLayoutEffect(() => title.current?.focus(), [step]);
 
   const to = (next: typeof step): void => { setProblem(null); setStep(next); };
   const run = async (work: () => Promise<void>): Promise<void> => {
@@ -122,7 +123,7 @@ export function First() {
           <PassName />
           <PassField label="رمز" value={one} onChange={setOne} />
           {problem && <p className="hint warn" role="alert">{problem}</p>}
-          <button type="submit" className="main wide" disabled={busy}>{busy ? 'کمی صبر کن…' : 'باز کن'}</button>
+          <button type="submit" className="main wide" disabled={busy || !one}>{busy ? 'کمی صبر کن…' : 'باز کن'}</button>
           <button type="button" className="link" onClick={() => to('hello')}>برگرد</button>
         </form>
       )}

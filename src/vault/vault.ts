@@ -1,5 +1,5 @@
 import type { Rec } from '../core/model.ts';
-import { type Bytes, dataKey, decode, encode, fromB64, open, passKey, random, ROUNDS, seal, toB64 } from './crypto.ts';
+import { type Bytes, dataKey, decode, encode, fromB64, open, passKey, passLength, random, ROUNDS, seal, toB64 } from './crypto.ts';
 import { type Disk, readLocal, readRows, writeAll } from './db.ts';
 
 /** The passcode, or Face ID, did not open the lock. */
@@ -41,6 +41,8 @@ async function lockKey(raw: Bytes, pass: string, vaultId: string, rounds: number
 }
 
 async function unlockKey(head: Omit<Head, 'v'>, pass: string): Promise<Bytes> {
+  // Safari cannot even begin with an empty one.
+  if (!passLength(pass)) throw new WrongPass();
   const key = await passKey(pass, fromB64(head.salt), head.rounds);
   try {
     return await open(key, fromB64(head.key), label.key(head.vaultId));
