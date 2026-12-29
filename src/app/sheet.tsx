@@ -1,4 +1,4 @@
-import { type PointerEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { type PointerEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AboutId } from './about.ts';
 import { Info } from './info.tsx';
@@ -6,10 +6,12 @@ import { makeRoom } from './keyboard.ts';
 import { useStay } from './linger.tsx';
 import { comeIn, goAway } from './motion.ts';
 import { Icon } from './parts.tsx';
+import { wide as inTheMiddle } from './platform.ts';
+import { setUnsaved } from './ui.ts';
 
 const PULLED_FAR = 110;
 const PULLED_FAST = 0.6;
-const inTheMiddle = matchMedia('(min-width: 900px)');
+
 const atRest = (): string => (inTheMiddle.matches ? 'translateY(0px) scale(1)' : 'translateY(0px)');
 /** Where a sheet comes from and goes to, in pixels, so that it can turn back at any moment. */
 const outside = (dialog: HTMLElement): string => (inTheMiddle.matches ? 'translateY(22px) scale(.96)' : `translateY(${dialog.offsetHeight + 24}px)`);
@@ -22,18 +24,27 @@ const pageRests = (by: 1 | -1): void => {
   document.getElementById('root')!.inert = open > 0;
 };
 
+/** True as long as any of this is not what it was when the sheet was opened. */
+export function useChanged(...values: readonly unknown[]): boolean {
+  const now = JSON.stringify(values);
+  const [first] = useState(now);
+  return now !== first;
+}
+
+const UNSAVED = { new: 'ثبت نشد', change: 'تغییر ذخیره نشد' } as const;
+
 /**
  * A field marked `data-first` is what the sheet was opened for: it gets the focus. `tall` is for sheets that are typed in:
  * they reach up to the clock and never move, whether a keyboard lies over their lower half or not. `over` is for one that
- * lies above another sheet, which waits below it as it was.
+ * lies above another sheet, which waits below it as it was. `unsaved` is what would be lost if it was closed now.
  */
-export function Sheet({ title, about, head, onClose, children, foot, tall = false, over = false }: {
-  title: string; about?: AboutId | undefined; head?: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; tall?: boolean; over?: boolean;
+export function Sheet({ title, about, head, onClose, children, foot, tall = false, over = false, unsaved = false }: {
+  title: string; about?: AboutId | undefined; head?: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; tall?: boolean; over?: boolean; unsaved?: keyof typeof UNSAVED | false;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const shade = useRef<HTMLDivElement>(null);
   const id = useId();
-  const { leaving, instead, gone } = useStay();
+  const { leaving, away, instead, gone } = useStay();
 
   useLayoutEffect(() => {
     if (leaving) return;
@@ -42,6 +53,9 @@ export function Sheet({ title, about, head, onClose, children, foot, tall = fals
     const below = over ? [...document.querySelectorAll<HTMLElement>('dialog.sheet:not(.over)')] : [];
     for (const other of below) other.inert = true;
     pageRests(1);
+    // It may have been here before: then nothing that took it away may hold it, or the field is looked for in the wrong place.
+    for (const el of [dialog, shade.current!]) for (const animation of el.getAnimations()) animation.cancel();
+    dialog.style.transform = '';
     // At once, while the tap that opened it still counts: only then does a phone bring up its keyboard. And before it moves:
     // a phone looks where the field is at this moment, and moves the whole page when that is not in sight.
     (dialog.querySelector<HTMLElement>('[data-first]') ?? dialog.querySelector('h2')!).focus({ preventScroll: true });
@@ -53,6 +67,11 @@ export function Sheet({ title, about, head, onClose, children, foot, tall = fals
   }, [leaving]);
 
   useLayoutEffect(() => {
+    if (!leaving) setUnsaved(over ? 'note' : 'sheet', unsaved ? UNSAVED[unsaved] : '');
+  }, [leaving, over, unsaved]);
+
+  useLayoutEffect(() => {
+    if (leaving) return;
     const dialog = ref.current!;
     if (instead) return void comeIn(dialog, { opacity: [0.5, 1] }, 200);
     comeIn(shade.current!, { opacity: [0, 1] }, 320);
@@ -60,7 +79,7 @@ export function Sheet({ title, about, head, onClose, children, foot, tall = fals
     dialog.dataset.coming = '';
     comeIn(dialog, { transform: [outside(dialog), atRest()], ...fade(0, 1) }, inTheMiddle.matches ? 260 : 440).finished
       .then(() => delete dialog.dataset.coming, () => {});
-  }, []);
+  }, [leaving]);
 
   useLayoutEffect(() => {
     if (!leaving) return;
@@ -106,12 +125,11 @@ export function Sheet({ title, about, head, onClose, children, foot, tall = fals
   };
   return createPortal(
     <>
-      <div ref={shade} className={over ? 'shade over' : 'shade'} data-leaving={leaving || undefined} onClick={onClose} />
-      <dialog ref={ref} open className={`sheet${tall ? ' tall' : ''}${over ? ' over' : ''}`} aria-modal="true" aria-labelledby={id} data-leaving={leaving || undefined}
+      <div ref={shade} className={over ? 'shade over' : 'shade'} hidden={away} data-leaving={leaving || undefined} onClick={onClose} />
+      <dialog ref={ref} open={!away} className={`sheet${tall ? ' tall' : ''}${over ? ' over' : ''}`} aria-modal="true" aria-labelledby={id} data-leaving={leaving || undefined}
         onMouseDown={(e) => makeRoom(e.target)} onClick={(e) => makeRoom((e.target as Element).closest('label')?.control)} onFocus={(e) => makeRoom(e.target)}>
         <header className="sheet-head" onPointerDown={pull}>
-          <h2 id={id} tabIndex={-1} className={head ? 'away' : ''}>{title}</h2>
-          {about && <Info of={about} />}
+          <div className={head ? 'away' : 'titled'}><h2 id={id} tabIndex={-1}>{title}</h2>{about && <Info of={about} />}</div>
           {head}
           <button type="button" className="round" aria-label="بستن" onClick={onClose}><Icon name="x" /></button>
         </header>

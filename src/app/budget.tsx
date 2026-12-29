@@ -9,7 +9,7 @@ import { hueOf } from './hues.ts';
 import { Title } from './info.tsx';
 import { Icon, MoneyInput, MonthSwitch, Patch, Thread } from './parts.tsx';
 import { CATEGORY_ICONS } from './shapes.ts';
-import { Sheet } from './sheet.tsx';
+import { Sheet, useChanged } from './sheet.tsx';
 import { addCategory, change, useData, useStore } from './store.ts';
 import { closeSheet, go, openSheet, say, useSave } from './ui.ts';
 
@@ -30,7 +30,7 @@ function Ring({ share, icon }: { share: number | null; icon: string }) {
             {...(long < 100 ? { strokeDasharray: `${Math.max(0.1, long - ENDS)} 100`, strokeDashoffset: -ENDS / 2 } : {})} />
         </svg>
       )}
-      <Patch icon={icon} size={23} />
+      <Patch icon={icon} size={22} />
     </span>
   );
 }
@@ -79,14 +79,14 @@ export function BudgetPage() {
           <div className="glow-sum">
             {room && b.limit !== null ? (
               <>
-                <h3>{titleOf(month, current, over)}</h3>
+                <h2>{titleOf(month, current, over)}</h2>
                 <p aria-label={`${short(Math.abs(b.left!))} تومان`} role="text"><b>{room.number}</b> {room.unit} تومان</p>
                 <Thread share={b.spent / (b.limit || 1)} over={over} mark={month === current ? b.elapsed : undefined} />
                 <p>{short(b.spent)} از {short(b.limit)} تومان خرج شده</p>
               </>
             ) : (
               <>
-                <h3>هنوز سقفی نگذاشته‌ای</h3>
+                <h2>هنوز سقفی نگذاشته‌ای</h2>
                 <p className="say">روی هر دسته بزن و بگو ماهی چقدر می‌خواهی برایش خرج کنی. لازم نیست برای همه بگذاری.</p>
               </>
             )}
@@ -98,7 +98,7 @@ export function BudgetPage() {
       </div>
       <div className="buttons">
         {canSuggest && <button type="button" className="plain" onClick={() => openSheet({ kind: 'limits', month })}>پیشنهاد از روی خرجِ {monthName(last)}</button>}
-        <button type="button" className="plain" onClick={() => openSheet({ kind: 'category', month })}><Icon name="plus" size={19} />دسته‌ی تازه</button>
+        <button type="button" className="plain" onClick={() => openSheet({ kind: 'category', month })}><Icon name="plus" size={20} />دسته‌ی تازه</button>
       </div>
     </div>
   );
@@ -115,6 +115,7 @@ export function CategorySheet({ id, month }: { id?: string | undefined; month: M
   const before = old ? limitAt(old, month) : null;
   const [limit, setLimit] = useState<Rial | null>(before);
   const [asked, setAsked] = useState(false);
+  const changed = useChanged(name.trim(), icon, essential, hidden, limit);
   const resale = id === RESALE_ID;
 
   const past = [1, 2, 3].map((n) => (old ? spentBy(data.txns, addMonths(month, -n)).get(old.id) ?? 0 : 0)).filter((v) => v > 0);
@@ -129,7 +130,7 @@ export function CategorySheet({ id, month }: { id?: string | undefined; month: M
   };
 
   return (
-    <Sheet tall title={old?.name ?? 'دسته‌ی تازه'} about="category" onClose={closeSheet} foot={
+    <Sheet tall title={old?.name ?? 'دسته‌ی تازه'} about="category" onClose={closeSheet} unsaved={changed && (old ? 'change' : 'new')} foot={
       <>
         {old && <button type="button" className="plain" onClick={() => go('spending', `c=${old.id}&m=${month}`)}>خرج‌هایش</button>}
         <button type="button" className="main" onClick={save}>ذخیره</button>
@@ -164,6 +165,7 @@ export function LimitsSheet({ month }: { month: Month }) {
     const proposed = suggestLimits(spentBy(data.txns, last));
     return new Map(list.map((c) => [c.id, proposed.get(c.id) ?? limitAt(c, month)]));
   });
+  const changed = useChanged(...values);
   const total = [...values.values()].reduce<number>((a, v) => a + (v ?? 0), 0);
   const saving = useSave();
   const write = async (): Promise<void> => {
@@ -174,7 +176,7 @@ export function LimitsSheet({ month }: { month: Month }) {
     say('سقف‌ها گذاشته شد');
   };
   return (
-    <Sheet tall title={`سقفِ ${monthName(month)}`} about="limits" onClose={closeSheet} foot={
+    <Sheet tall title={`سقفِ ${monthName(month)}`} about="limits" onClose={closeSheet} unsaved={changed && 'change'} foot={
       <><span className="foot-sum">جمع: {short(total)} تومان</span><button type="button" className="main" onClick={() => saving(write)}>همین‌ها خوب است</button></>
     }>
       <p className="soft">از روی خرجِ {monthName(last)}، کمی رو به بالا گرد شده. جای خالی یعنی بدونِ سقف.</p>

@@ -8,7 +8,7 @@ import { toldOf } from '../core/sms.ts';
 import { Groups } from './group.tsx';
 import { Title } from './info.tsx';
 import { Icon, Money, MoneyInput, Patch, Secret } from './parts.tsx';
-import { Sheet } from './sheet.tsx';
+import { Sheet, useChanged } from './sheet.tsx';
 import { addAccount, addTxn, change, useData, useStore } from './store.ts';
 import { closeSheet, openSheet, say, useSave } from './ui.ts';
 
@@ -18,33 +18,35 @@ export function AccountsPage() {
   const on = data.accounts.filter((a) => a.active);
   const off = data.accounts.filter((a) => !a.active);
   return (
-    <div className="page narrow">
+    <div className="page halves">
       <header className="page-head"><Title of="accounts" as="h1">حساب‌ها</Title></header>
-      {/* Bank cards standing in the pocket, each one a little lower than the one behind it. */}
-      <div className="wallet">
-        {on.map((a, i) => (
-          <button type="button" key={a.id} className={a.id === CASH_ID ? 'card cash' : 'card'} data-look={i % 6} style={{ '--n': i } as CSSProperties} onClick={() => openSheet({ kind: 'account', id: a.id })}>
-            <Icon name={a.id === CASH_ID ? 'wallet' : 'bank'} size={20} /><b>{a.name}</b><span><Secret><Money rial={money.get(a.id)!} /></Secret></span>
-          </button>
-        ))}
-        <div className="wallet-front">
-          <svg viewBox="0 0 360 120" preserveAspectRatio="none" aria-hidden="true">
-            <path d="M0 14C0 5 5 0 14 0h332c9 0 14 5 14 14v72c0 10-5 16-15 19-48 10-100 15-165 15S63 115 15 105C5 102 0 96 0 86z" fill="#2f66ae" />
-            <path d="M0 14C0 5 5 0 14 0h332c9 0 14 5 14 14v14H0z" fill="#24538f" />
-            <path className="stitch" d="M14 14h332M14 42v42c0 6 3 9 9 10 46 9 96 14 157 14s111-5 157-14c6-1 9-4 9-10V42" />
-          </svg>
-          <p><strong><Secret><Money rial={on.reduce((sum, a) => sum + money.get(a.id)!, 0)} /></Secret></strong><small>تومان روی هم</small></p>
+      <div className="column">
+        {/* Bank cards standing in the pocket, each one a little lower than the one behind it. */}
+        <div className="wallet">
+          {on.map((a, i) => (
+            <button type="button" key={a.id} className={a.id === CASH_ID ? 'card cash' : 'card'} data-look={i % 6} style={{ '--n': i } as CSSProperties} onClick={() => openSheet({ kind: 'account', id: a.id })}>
+              <Icon name={a.id === CASH_ID ? 'wallet' : 'bank'} size={20} /><b>{a.name}</b><span><Secret><Money rial={money.get(a.id)!} /></Secret></span>
+            </button>
+          ))}
+          <div className="wallet-front">
+            <svg viewBox="0 0 360 120" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 14C0 5 5 0 14 0h332c9 0 14 5 14 14v72c0 10-5 16-15 19-48 10-100 15-165 15S63 115 15 105C5 102 0 96 0 86z" fill="#2f66ae" />
+              <path d="M0 14C0 5 5 0 14 0h332c9 0 14 5 14 14v14H0z" fill="#24538f" />
+              <path className="stitch" d="M14 14h332M14 42v42c0 6 3 9 9 10 46 9 96 14 157 14s111-5 157-14c6-1 9-4 9-10V42" />
+            </svg>
+            <p><strong><Secret><Money rial={on.reduce((sum, a) => sum + money.get(a.id)!, 0)} /></Secret></strong><small>تومان روی هم</small></p>
+          </div>
         </div>
+        {off.length > 0 && (
+          <section className="receipt"><header><Title of="off">کنار گذاشته</Title></header>{off.map((a) => (
+            <button type="button" key={a.id} className="row" onClick={() => openSheet({ kind: 'account', id: a.id })}>
+              <Patch icon="bank" /><span className="row-main"><b>{a.name}</b></span><span className="row-end"><Secret><Money rial={money.get(a.id)!} /></Secret></span>
+            </button>
+          ))}</section>
+        )}
+        <p className="soft">اگر عددی با بانک نمی‌خواند، روی همان کارت بزن و عددِ واقعی را بنویس. چند روز ننوشته باشی هم همین کافی است.</p>
+        <div className="buttons"><button type="button" className="plain" onClick={() => openSheet({ kind: 'account' })}><Icon name="plus" size={20} />حسابِ تازه</button></div>
       </div>
-      {off.length > 0 && (
-        <section className="receipt"><header><Title of="off">کنار گذاشته</Title></header>{off.map((a) => (
-          <button type="button" key={a.id} className="row" onClick={() => openSheet({ kind: 'account', id: a.id })}>
-            <Patch icon="bank" /><span className="row-main"><b>{a.name}</b></span><span className="row-end"><Secret><Money rial={money.get(a.id)!} /></Secret></span>
-          </button>
-        ))}</section>
-      )}
-      <p className="soft">اگر عددی با بانک نمی‌خواند، روی همان کارت بزن و عددِ واقعی را بنویس. چند روز ننوشته باشی هم همین کافی است.</p>
-      <div className="buttons"><button type="button" className="plain" onClick={() => openSheet({ kind: 'account' })}><Icon name="plus" size={19} />حسابِ تازه</button></div>
       <Groups />
     </div>
   );
@@ -63,6 +65,7 @@ function NewAccount() {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState<Rial | null>(null);
   const [asked, setAsked] = useState(false);
+  const changed = useChanged(name.trim(), amount);
   const saving = useSave();
   const save = (): void => {
     if (!name.trim()) return setAsked(true);
@@ -72,7 +75,7 @@ function NewAccount() {
     });
   };
   return (
-    <Sheet tall title="حسابِ تازه" about="newAccount" onClose={closeSheet} foot={<button type="button" className="main" onClick={save}>اضافه کن</button>}>
+    <Sheet tall title="حسابِ تازه" about="newAccount" onClose={closeSheet} unsaved={changed && 'new'} foot={<button type="button" className="main" onClick={save}>اضافه کن</button>}>
       <div className="banks">{BANKS.map((b) => <button type="button" key={b} onClick={() => setName(nextName(b, data.accounts.map((a) => a.name)))}>{b}</button>)}</div>
       <label className="field"><span>اسمِ حساب</span><input value={name} maxLength={30} onChange={(e) => setName(e.target.value)} /></label>
       {asked && !name.trim() && <p className="hint warn">اسمِ حساب را بنویس یا یک بانک را بزن.</p>}
@@ -91,6 +94,7 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
   const [real, setReal] = useState<Rial | null>(Math.max(0, bank ? written + bank.bank - bank.book : written));
   const [mistake, setMistake] = useState(false);
   const [active, setActive] = useState(account.active);
+  const changed = useChanged(name.trim(), real, mistake, active);
   const used = data.txns.some((t) => t.accountId === account.id || t.toId === account.id);
   const gap = real === null || real === Math.max(0, written) ? 0 : real - written;
 
@@ -114,9 +118,9 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
   };
 
   return (
-    <Sheet tall title={account.name} about="account" onClose={closeSheet} foot={
+    <Sheet tall title={account.name} about="account" onClose={closeSheet} unsaved={changed && 'change'} foot={
       <>
-        {!used && <button type="button" className="plain danger" onClick={() => saving(remove)}><Icon name="trash" size={19} />پاک کن</button>}
+        {!used && <button type="button" className="plain danger" onClick={() => saving(remove)}><Icon name="trash" size={20} />پاک کن</button>}
         <button type="button" className="main" onClick={() => saving(save)}>ذخیره</button>
       </>
     }>

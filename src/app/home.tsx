@@ -154,8 +154,8 @@ export function Home() {
         <Purse now={pocket.now} full={had > 0 ? Math.min(1, Math.max(0, pocket.now / had)) : 0} sorry={budget.left !== null && budget.left < 0} />
         <div className="sum paper">
           <p><span>{fromStart ? 'موقعِ شروع داشتی' : `اولِ ${monthName(month)} داشتی`}</span><b><Secret>{short(pocket.before)}</Secret></b></p>
-          <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={15} />آمد</span><b><Secret>{short(pocket.in)}</Secret></b></button>
-          <button type="button" className="went" onClick={() => go('spending')}><span><Icon name="arrow-up" size={15} />خرج شد</span><b>{short(pocket.out)}</b>{resale > 0 && <small>{short(resale)} برای فروش</small>}</button>
+          <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={14} />آمد</span><b><Secret>{short(pocket.in)}</Secret></b></button>
+          <button type="button" className="went" onClick={() => go('spending')}><span><Icon name="arrow-up" size={14} />خرج شد</span><b>{short(pocket.out)}</b>{resale > 0 && <small>{short(resale)} برای فروش</small>}</button>
           <LentLine lent={pocket.lent} />
         </div>
         <SmsBox />

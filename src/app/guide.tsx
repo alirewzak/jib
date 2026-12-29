@@ -27,7 +27,7 @@ const testOf = (word: string): string => `${word} 1000`;
 
 /** Names that stand on the buttons of the phone, in the order in which they are pressed. */
 const Keys = ({ of }: { of: readonly string[] }) => (
-  <p className="keys" dir="ltr">{of.map((k, i) => <Fragment key={k}>{i > 0 && <Icon name="prev" size={15} />}<kbd>{k}</kbd></Fragment>)}</p>
+  <p className="keys" dir="ltr">{of.map((k, i) => <Fragment key={k}>{i > 0 && <Icon name="prev" size={14} />}<kbd>{k}</kbd></Fragment>)}</p>
 );
 
 /** Something that has to be typed on the phone. One tap copies it. */
@@ -42,7 +42,7 @@ function Copy({ text }: { text: string }) {
     <button type="button" className="copy" data-copied={copied > 0 || undefined} aria-label={`کپیِ ${text}`} onClick={() => {
       navigator.clipboard.writeText(text).then(() => setCopied(copied + 1), () => say('کپی نشد؛ خودت همین را بنویس', { warn: true }));
     }}>
-      <bdi>{text}</bdi><span key={copied} className={copied ? 'play' : undefined}><Icon name={copied ? 'check' : 'copy'} size={18} /></span><small>{copied ? 'کپی شد' : 'کپی'}</small>
+      <bdi>{text}</bdi><span key={copied} className={copied ? 'play' : undefined}><Icon name={copied ? 'check' : 'copy'} size={20} /></span><small>{copied ? 'کپی شد' : 'کپی'}</small>
     </button>
   );
 }

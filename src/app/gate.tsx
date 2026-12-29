@@ -102,7 +102,7 @@ export function First() {
           {rows.map((r) => (
             <div className="account-row" key={r.key}>
               <MoneyInput label={r.name} value={r.amount} onChange={(amount) => setRows(rows.map((x) => (x.key === r.key ? { ...x, amount } : x)))} />
-              <button type="button" className="round" aria-label={`برداشتنِ ${r.name}`} onClick={() => setRows(rows.filter((x) => x.key !== r.key))}><Icon name="x" size={18} /></button>
+              <button type="button" className="round" aria-label={`برداشتنِ ${r.name}`} onClick={() => setRows(rows.filter((x) => x.key !== r.key))}><Icon name="x" size={20} /></button>
             </div>
           ))}
           <MoneyInput label="پولِ نقد" value={cash} onChange={setCash} />
@@ -202,8 +202,8 @@ export function OfferFace({ pass }: { pass: string }) {
   return (
     <main className="gate">
       <Doorman mood={problem ? 'sorry' : 'joy'} />
-      <h1>دفعه‌ی بعد با {faceName} باز شود؟</h1>
-      <p>آن‌وقت لازم نیست هر بار رمز را بزنی.</p>
+      <h1 className="asked">دفعه‌ی بعد با {faceName} باز شود؟</h1>
+      <p className="asked">آن‌وقت لازم نیست هر بار رمز را بزنی.</p>
       {problem && <p className="hint warn" role="alert">این دستگاه اجازه نداد. همان رمز را می‌زنی.</p>}
       <button type="button" className="main wide" disabled={!step} onClick={() => void step!().then(onDone, () => setProblem(true))}><Icon name="face" size={20} />بله، فعال کن</button>
       <button type="button" className="plain wide" onClick={onDone}>نه، با رمز</button>

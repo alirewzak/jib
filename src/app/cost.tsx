@@ -11,7 +11,7 @@ import { type Amounts, Head, OwnAmounts, People } from './people.tsx';
 import { AccountPick, DayPick } from './picks.tsx';
 import { newsOf, removeTxn, sayRecorded } from './record.ts';
 import { CATEGORY_ICONS, type IconName } from './shapes.ts';
-import { Sheet } from './sheet.tsx';
+import { Sheet, useChanged } from './sheet.tsx';
 import { addGroup, addTxn, change, type Data, dataOf, getState, useData, useStore } from './store.ts';
 import { closeSheet, type CostStart, go, openSheet, say, type SheetState, useSave } from './ui.ts';
 
@@ -112,6 +112,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const [asked, setAsked] = useState(0);
   const saving = useSave();
   const field = useRef<HTMLInputElement>(null);
+  const changed = useChanged(group.id, who, pay, back, amount, accountId, day, time, note.trim(), category);
 
   /** When everyone has an own amount, nobody has to add them up. */
   const added = !back && who.own && who.among.every((p) => who.parts[p]) ? sum(who.parts, who.among) : 0;
@@ -170,11 +171,11 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const each = parts && who.among.length > 1 && !who.own ? parts[who.among.at(-1)!]! : 0;
 
   return (
-    <Sheet tall title={known === 'in' ? 'کی پس داد؟' : old ? 'ویرایشِ دُنگی' : 'دُنگی'} about={known === 'in' ? 'cost' : undefined} onClose={closeSheet} head={known !== 'in' && (
+    <Sheet tall title={known === 'in' ? 'کی پس داد؟' : old ? 'ویرایشِ دُنگی' : 'دُنگی'} about={known === 'in' ? 'cost' : undefined} onClose={closeSheet} unsaved={old ? changed && 'change' : (total > 0 || note.trim() !== '') && 'new'} head={known !== 'in' && (
       <Kinds label="نوع" value={back ? 'back' : 'cost'} of={WAYS} onPick={(way) => { setBack(way === 'back'); setPanel('none'); setAsked(0); }} />
     )} foot={
       <>
-        {was && <button type="button" className="plain danger" onClick={() => saving(() => removeTxn(old!))}><Icon name="trash" size={19} />پاک کن</button>}
+        {was && <button type="button" className="plain danger" onClick={() => saving(() => removeTxn(old!))}><Icon name="trash" size={20} />پاک کن</button>}
         <button type="button" className="main" onClick={save}>{was ? 'ذخیره' : 'ثبت'}</button>
       </>
     }>
@@ -202,7 +203,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
             {data.groups.filter((g) => !g.done || g.id === group.id).map((g) => (
               <button type="button" key={g.id} aria-pressed={g.id === group.id} onClick={() => { setGroup(g); set(start(g, itemsOf(data, g))); setPanel('none'); }}><b>{g.name}</b><small>{fa(g.people.length)} نفر</small></button>
             ))}
-            <button type="button" onClick={() => openSheet({ kind: 'group', cost: { ...(id ? { id } : {}), ...(naming ? { naming } : {}), draft: { ...draft, back, amount, accountId, day, time, note } } })}><b>جمعِ تازه</b><Icon name="plus" size={19} /></button>
+            <button type="button" onClick={() => openSheet({ kind: 'group', cost: { ...(id ? { id } : {}), ...(naming ? { naming } : {}), draft: { ...draft, back, amount, accountId, day, time, note } } })}><b>جمعِ تازه</b><Icon name="plus" size={20} /></button>
           </div>
         )}
         {panel === 'from' && <AccountPick data={data} picked={accountId} onPick={(a) => { setAccountId(a); setPanel('none'); }} />}
@@ -280,6 +281,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
   const [done, setDone] = useState(Boolean(old?.done));
   const [asked, setAsked] = useState(0);
   const saving = useSave();
+  const changed = useChanged(name.trim(), icon, list.map((r) => [r.id, r.name.trim()]).filter(([, n]) => n), done);
 
   const box = useRef<HTMLUListElement>(null);
   /** The row that is typed in next. */
@@ -331,15 +333,15 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
   const shown: Group = { ...(old ?? { id: '', updatedAt: 0, by: '', type: 'group', createdAt: 0 }), name, icon, people: [{ id: ME, name: 'من' }, ...list.map((r): Person => ({ id: r.id ?? `new-${r.key}`, name: r.name }))] };
 
   return (
-    <Sheet tall title={old ? 'تغییرِ این جمع' : 'با کی خرج می‌کنی؟'} about="people" onClose={closeSheet} foot={
+    <Sheet tall title={old ? 'تغییرِ این جمع' : 'با کی خرج می‌کنی؟'} about="people" onClose={closeSheet} unsaved={changed && (old ? 'change' : 'new')} foot={
       <>
-        {old && !used.size && <button type="button" className="plain danger" onClick={remove}><Icon name="trash" size={19} />پاک کن</button>}
+        {old && !used.size && <button type="button" className="plain danger" onClick={remove}><Icon name="trash" size={20} />پاک کن</button>}
         <button type="button" className="main" onClick={save}>{old ? 'ذخیره' : cost ? 'ادامه' : 'بساز'}</button>
       </>
     }>
       {!old && (
         <div className="banks">
-          {USUAL.map(([n, i]) => <button type="button" key={n} aria-pressed={name === n && icon === i} onClick={() => { setName(n); setIcon(i); }}><Icon name={i} size={18} />{n}</button>)}
+          {USUAL.map(([n, i]) => <button type="button" key={n} aria-pressed={name === n && icon === i} onClick={() => { setName(n); setIcon(i); }}><Icon name={i} size={20} />{n}</button>)}
         </div>
       )}
       <label className="field"><span>اسمِ این جمع</span><input value={name} maxLength={40} placeholder="مثلاً سفرِ شمال، یا خالی بگذار" enterKeyHint="done" onChange={(e) => setName(e.target.value)} /></label>
@@ -357,7 +359,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
             const last = i === list.length - 1;
             return (
               <li key={r.key}>
-                {last ? <span className="head empty" aria-hidden="true"><Icon name="plus" size={19} /></span> : <Head group={shown} id={r.id ?? `new-${r.key}`} />}
+                {last ? <span className="head" aria-hidden="true"><Icon name="plus" size={20} /></span> : <Head group={shown} id={r.id ?? `new-${r.key}`} />}
                 <input data-row={r.key} aria-label={last ? 'اسمِ نفرِ بعد' : `اسمِ نفرِ ${fa(i + 1)}`} placeholder={last ? (i ? 'نفرِ بعد' : 'مثلاً سارا، رضا، مینا') : ''} value={r.name} maxLength={last ? 200 : LONGEST_NAME} enterKeyHint={last && !r.name ? 'done' : 'next'}
                   onChange={(e) => type(r, e.target.value)} onKeyDown={(e) => {
                     if (e.key !== 'Enter') return;
@@ -365,7 +367,7 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
                     if (last) e.currentTarget.blur();
                     else setNext(list[i + 1]!.key);
                   }} />
-                {!last && !(r.id && used.has(r.id)) && <button type="button" className="round" aria-label={`برداشتنِ ${r.name}`} onClick={() => setList(list.filter((x) => x !== r))}><Icon name="x" size={19} /></button>}
+                {!last && !(r.id && used.has(r.id)) && <button type="button" className="round" aria-label={`برداشتنِ ${r.name}`} onClick={() => setList(list.filter((x) => x !== r))}><Icon name="x" size={20} /></button>}
               </li>
             );
           })}

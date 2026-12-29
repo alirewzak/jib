@@ -397,6 +397,11 @@ const scenarios = {
     await app.sheet.getByText('جمعِ سهم‌ها ۶۰۰٬۰۰۰ تومان است').waitFor();
     await app.sheet.getByRole('group', { name: 'هر کس چقدر داد' }).getByLabel('رضا، به تومان').fill('400000');
     assert.equal(await app.sheet.getByRole('group', { name: 'هر کس چقدر داد' }).getByLabel('تو، به تومان').getAttribute('placeholder'), '۲۰۰٬۰۰۰');
+    // So much work is not lost with one wrong tap.
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+    await page.locator('.toast', { hasText: 'ثبت نشد' }).getByRole('button', { name: 'برگردان' }).click();
+    assert.equal(await app.sheet.getByRole('group', { name: 'هر کس چقدر داد' }).getByLabel('رضا، به تومان').inputValue(), '۴۰۰٬۰۰۰');
     await app.pick('ثبت');
     await app.sheet.waitFor({ state: 'detached' });
     assert.match(await stands('رضا'), /۴۰۰ هزار خرج کرد ۲۰۰ هزار طلب/);
@@ -496,6 +501,64 @@ const scenarios = {
     assert.equal(await page.evaluate(() => location.hash), '#/budget');
     await page.goBack();
     await page.locator('.purse').waitFor({ timeout: 2_000 });
+
+    // Closed by mistake, in any way: what was typed can be had back just as it was, for as long as that is offered.
+    const back = page.locator('.toast', { hasText: 'ثبت نشد' }).getByRole('button', { name: 'برگردان' });
+    const typed = async () => {
+      assert.equal(latin(await app.sheet.locator('.digits').innerText()).replace(/\D/g, ''), '62000');
+      await app.sheet.getByRole('button', { name: /کفش/ }).waitFor();
+      assert.equal(await app.sheet.locator('.sheet-body').evaluate((body) => body.scrollTop), 0, 'it came back with the amount out of sight');
+    };
+    await add.click();
+    await app.type('62000');
+    await app.sheet.getByRole('button', { name: /^یادداشت/ }).click();
+    await app.sheet.getByRole('textbox', { name: 'یادداشت' }).fill('کفش');
+    await app.pick('تمام');
+    for (const close of [() => page.keyboard.press('Escape'), () => page.goBack(), () => app.sheet.getByRole('button', { name: 'بستن' }).click(), () => page.locator('.shade').click({ position: { x: 20, y: 8 } })]) {
+      await typed();
+      await close();
+      await app.sheet.waitFor({ state: 'detached' });
+      await back.click();
+      await app.sheet.waitFor();
+    }
+    await typed();
+    // Also after something else was opened in the meantime, and it is saved like any other. After that nothing is offered.
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+    await add.click();
+    assert.equal(await app.sheet.locator('.digits').count(), 0, 'a new one starts with what was closed');
+    await back.click();
+    await typed();
+    const had = await app.pocket();
+    await app.pick('لباس');
+    await app.sheet.waitFor({ state: 'detached' });
+    await app.toast('لباس ثبت شد');
+    assert.equal(await app.pocket(), had - 62_000);
+    await page.locator('dialog').waitFor({ state: 'detached' });
+    // An old item with something changed in it. Nothing changed, nothing said.
+    await page.locator('.home-b .row').first().click();
+    await app.sheet.getByText('ویرایش').waitFor();
+    await page.keyboard.press('Escape');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.toast', { hasText: 'نشد' }).count(), 0);
+    await page.locator('.home-b .row').first().click();
+    await app.pick('هدیه');
+    await page.keyboard.press('Escape');
+    await page.locator('.toast', { hasText: 'تغییر ذخیره نشد' }).getByRole('button', { name: 'برگردان' }).click();
+    assert.equal(await app.sheet.getByRole('button', { name: 'هدیه', exact: true }).getAttribute('aria-pressed'), 'true');
+    await app.pick('ذخیره');
+    await app.toast('تغییر ذخیره شد');
+    assert.match(await app.text('.home-b .row'), /کفش.*۶۲٬۰۰۰/);
+    // Not taken: it is gone together with the offer, after a while or with a tap on the words.
+    for (const end of [() => page.clock.runFor(8_000), () => page.locator('.toast').getByText('ثبت نشد').click()]) {
+      await add.click();
+      await app.type('5000');
+      await page.keyboard.press('Escape');
+      await back.waitFor();
+      await end();
+      await back.waitFor({ state: 'detached', timeout: 2_000 });
+      await page.locator('dialog').waitFor({ state: 'detached' });
+    }
 
     // On an iPhone a swipe along the edge must find nothing old to bring back.
     const iphone = await open({ userAgent: IPHONE });
@@ -939,14 +1002,16 @@ const scenarios = {
     await page.locator('.purse').waitFor();
     assert.equal(await app.pocket(), 19_723_000);
 
-    // Nobody there for five minutes, with a sheet open: it locks and the sheet is gone.
+    // Nobody there for five minutes, with a sheet open: it locks and the sheet is gone, and what was typed with it.
     await page.locator('.nav .add').click();
+    await app.type('4321');
     await page.clock.runFor(5 * 60_000 + 21_000);
     await page.getByLabel('رمز', { exact: true }).waitFor();
     assert.equal(await page.locator('.purse').count(), 0);
     await app.unlock();
     await page.locator('.purse').waitFor();
-    assert.equal(await page.locator('dialog[open]').count(), 0);
+    assert.equal(await page.locator('dialog').count(), 0);
+    assert.equal(await page.locator('.toast').count(), 0, 'something is offered that is not there any more');
 
     // New passcode: the old one is refused.
     await app.go('settings');
@@ -1511,6 +1576,15 @@ const scenarios = {
     await page.waitForTimeout(600);
     await note.getByRole('button', { name: 'برداشتنِ عکسِ ۲' }).click();
     assert.equal(await note.locator('.shot').count(), 1);
+    // Closed by mistake, with its words and its picture; the sheet below is not touched by that.
+    await page.keyboard.press('Escape');
+    await note.waitFor({ state: 'detached' });
+    assert.equal(await app.sheet.count(), 1);
+    await page.locator('.toast', { hasText: 'ثبت نشد' }).getByRole('button', { name: 'برگردان' }).click();
+    await note.waitFor();
+    assert.equal(await note.getByRole('textbox').inputValue(), 'the screen jumped');
+    assert.equal(await note.locator('.shot').count(), 1);
+    await page.waitForTimeout(500);
     await note.getByRole('button', { name: 'ثبت', exact: true }).click();
     await note.waitFor({ state: 'detached' });
     await app.toast('ثبت شد');
@@ -1613,11 +1687,11 @@ const scenarios = {
     const { page } = app;
     const bubble = page.locator('.about');
     const seen = new Set();
-    /** Headings that say it all: a day, what is left after a filter, and a result. */
+    /** Headings that say it all: a day, what is left after a filter, a result, and the one number of a page. */
     const missing = () => page.evaluate(() => {
       const sheet = document.querySelector('dialog[open]:not([data-leaving])');
       if (sheet) return sheet.querySelector('.info') ? [] : [sheet.querySelector('h2').textContent];
-      return [...document.querySelectorAll('.main-area :is(h1, h2)')].filter((h) => !h.closest('.days, .only, .all-even') && h.textContent !== 'تنظیمات' && !h.nextElementSibling?.matches('.info')).map((h) => h.textContent);
+      return [...document.querySelectorAll('.main-area :is(h1, h2)')].filter((h) => !h.closest('.days, .only, .all-even, .glow-sum') && h.textContent !== 'تنظیمات' && !h.nextElementSibling?.matches('.info')).map((h) => h.textContent);
     });
     /** Opens every one that is there. It lies in sight, is easy to read, and the next tap does nothing but take it away. */
     const each = async (where) => {
@@ -1745,7 +1819,7 @@ const scenarios = {
   /** Every page at every size: nothing sticks out, text is readable, targets are big enough for a finger. */
   async looks({ open }) {
     const pages = ['home', 'spending', 'spending?k=in', 'budget', 'accounts', 'settings'];
-    const sizes = [[360, 740], [390, 844], [768, 1024], [900, 700], [1440, 900]].filter(([width]) => !WIDTHS.length || WIDTHS.includes(width));
+    const sizes = [[360, 740], [375, 667], [390, 844], [844, 390], [768, 1024], [900, 700], [1440, 900]].filter(([width]) => !WIDTHS.length || WIDTHS.includes(width));
     await Promise.all(sizes.map(async ([width, height]) => {
       const app = await open({ width, height });
       const { page } = app;
@@ -1773,9 +1847,9 @@ const scenarios = {
         await app.go('settings');
         await at('settings with own numbers');
       };
-      if (width < 700 || width === 1440) await gate();
-      const fresh = width < 700 || width === 1440 ? await open({ width, height }) : app;
-      return shown(fresh, width);
+      if ([768, 900].includes(width)) return shown(app, width);
+      await gate();
+      return shown(await open({ width, height }), width);
     }));
     async function shown(app, width) {
       const { page } = app;
@@ -1784,7 +1858,12 @@ const scenarios = {
       // Measured at rest: on its way in, a sheet is smaller than it is.
       const settled = () => page.evaluate(() => Promise.all([...document.querySelectorAll('dialog[open]')].at(-1).getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))).then(() => {}));
       const check = async (where) => {
-        await page.waitForFunction(() => !document.querySelector('dialog[data-leaving]'));
+        await page.waitForFunction(() => !document.querySelector('dialog[open][data-leaving]'));
+        // What was just closed is still offered, right above the page.
+        if (await page.locator('.toast').count()) {
+          await page.clock.runFor(8_000);
+          await page.locator('.toast').waitFor({ state: 'detached' });
+        }
         const found = await page.evaluate(audit);
         assert.deepEqual(found, [], `${where} at ${width}`);
       };
@@ -1797,7 +1876,7 @@ const scenarios = {
           assert.ok(heights.every((h) => h >= 40 && h <= 56), `${p} at ${width}: the tabs beside the page are ${heights}px high`);
         }
         // The name of the open tab does not touch the edge of the drop it lies on, and the drop lies exactly under its tab.
-        if (width > 700 || p === 'settings') continue;
+        if (width >= 900 || p === 'settings') continue;
         const [room, off] = await page.evaluate(async () => {
           const drop = document.querySelector('.nav > .here');
           await Promise.all(drop.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
@@ -1967,7 +2046,7 @@ function audit() {
   };
   const visible = (el) => {
     const b = el.getBoundingClientRect();
-    return b.width > 1 && b.height > 1 && getComputedStyle(el).visibility === 'visible';
+    return b.width > 1 && b.height > 1 && getComputedStyle(el).visibility === 'visible' && el.checkVisibility();
   };
   for (const el of scope.querySelectorAll('*')) {
     if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || !visible(el) || el.closest(':disabled, .away')) continue;
@@ -1987,22 +2066,34 @@ function audit() {
   const end = scope.querySelector('.sheet-foot') ?? (inView === root && innerWidth < 900 && document.querySelector('.nav'));
   const from = inView === root ? 0 : inView.getBoundingClientRect().top;
   const { left, right } = scope.getBoundingClientRect();
-  const to = Math.min(innerHeight, end ? end.getBoundingClientRect().top : innerHeight);
+  /** A mouse needs less than a finger. */
+  const least = innerWidth >= 900 && innerHeight >= 480 ? 39 : 43;
+  // The tabs answer a little above the bar, too.
+  const to = Math.min(innerHeight, end ? end.getBoundingClientRect().top - (inView === root ? 5 : 0) : innerHeight);
   for (const el of scope.querySelectorAll('button, a[href], input, select, summary')) {
     if (!visible(el) || el.closest('.away')) continue;
     const box = (el.closest('label') ?? el).getBoundingClientRect();
     // Nothing may lie over it, not even something that cannot be seen: such a place does not answer to a finger. The cards of the wallet stand one
-    // before the other, the line of the amount is as wide as the sheet and has an "i" at its end, and a bubble lies over everything.
+    // before the other, the line of the amount is as wide as the sheet and has an "i" at its end, a passcode has its eye there, and a bubble lies over everything.
     if (!el.closest('.card, .amount') && !document.querySelector('.about')) {
       const mine = el.closest('label') ?? el;
       for (const [x, y] of [[0.5, 0.5], [0.12, 0.5], [0.88, 0.5], [0.5, 0.12], [0.5, 0.88]]) {
         const [px, py] = [box.left + box.width * x, box.top + box.height * y];
         if (px < Math.max(0, left) || px >= Math.min(right, root.clientWidth) || (inView.contains(el) && !el.closest('.nav, .toast') && (py < from + 1 || py >= to - 1)) || py >= innerHeight || py < 0) continue;
         const hit = document.elementFromPoint(px, py);
-        if (hit && !mine.contains(hit) && !hit.contains(mine)) found.push(`covered at ${Math.round(px)},${Math.round(py)} by ${hit.className.baseVal ?? hit.className}: ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30) || el.tagName}`);
+        if (hit && !mine.contains(hit) && !hit.contains(mine) && !(el.matches('.secret input') && hit.closest('.secret .round'))) found.push(`covered at ${Math.round(px)},${Math.round(py)} by ${hit.className.baseVal ?? hit.className}: ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30) || el.tagName}`);
       }
     }
-    if (box.height < 39.5 || box.width < 39.5) found.push(`small target ${Math.round(box.width)}x${Math.round(box.height)}: ${(el.getAttribute('aria-label') ?? el.textContent).trim().slice(0, 30)}`);
+    // A finger needs 44 pixels. They may reach beyond what is drawn, but nothing else may take them.
+    const [cx, cy] = [box.left + box.width / 2, box.top + box.height / 2];
+    const own = !inView.contains(el) || Boolean(el.closest('.nav, .toast'));
+    const inside = cx >= Math.max(0, left) + 22 && cx <= Math.min(right, root.clientWidth) - 22 && cy >= (own ? 0 : from) + 22 && cy <= (own ? innerHeight : to) - 22;
+    if (inside && !el.closest('.card, .amount') && !document.querySelector('.about')) {
+      const mine = el.closest('label') ?? el;
+      const reach = (x, y) => { let n = 0; while (n < 30 && mine.contains(document.elementFromPoint(cx + x * (n + 1), cy + y * (n + 1)))) n++; return n; };
+      const [wide, high] = [reach(-1, 0) + reach(1, 0) + 1, reach(0, -1) + reach(0, 1) + 1];
+      if (wide < least || high < least) found.push(`small target ${wide}x${high}: ${(el.getAttribute('aria-label') ?? el.textContent).trim().slice(0, 30)}`);
+    }
     if (!(el.getAttribute('aria-label') ?? el.closest('label')?.textContent ?? el.textContent).trim()) found.push(`no name: ${el.outerHTML.slice(0, 80)}`);
   }
   return [...new Set(found)];
@@ -2038,7 +2129,7 @@ async function run(name) {
   const contexts = [];
   const strange = [];
   const open = async ({ width = 390, height = 844, url = site.url, hash = '', prepare, userAgent, reducedMotion = 'no-preference' } = {}) => {
-    const phone = width < 700;
+    const phone = Math.min(width, height) < 700;
     const context = await browser.newContext({
       viewport: { width: Math.round(width * zoom), height: Math.round(height * zoom) }, isMobile: phone && !SAFARI, hasTouch: phone,
       locale: 'fa-IR', timezoneId: 'Asia/Tehran', userAgent, reducedMotion,

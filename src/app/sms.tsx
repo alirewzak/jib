@@ -426,7 +426,7 @@ export function SmsBox() {
   if (data.feeds.length) {
     return (
       <>
-        <div className="with-info"><button type="button" className="read-sms" onClick={() => void takeCopied()}><Patch icon="message" size={19} /><span>پیامک‌های تازه را بخوان</span></button><Info of="readSms" /></div>
+        <div className="with-info"><button type="button" className="read-sms" onClick={() => void takeCopied()}><Patch icon="message" size={20} /><span>پیامک‌های تازه را بخوان</span></button><Info of="readSms" /></div>
         {codesShown
           ? <button type="button" className="notice" onClick={() => openSheet({ kind: 'guide', word: CODE_WORD })}><Patch icon="lock" /><span>گوشی خودِ رمزها را هم در فایل می‌نویسد</span><b>درستش کن</b></button>
           : guideAt > 0 && <button type="button" className="notice" onClick={() => openSheet({ kind: 'guide' })}><Patch icon="phone" /><span>راه انداختنِ گوشی نیمه‌کاره است</span><b>ادامه بده</b></button>}
@@ -439,7 +439,7 @@ export function SmsBox() {
       <Patch icon="message" />
       <div><b>ثبتِ خودکارِ خرج‌ها</b><div className="titled"><small>با پیامکِ بانک</small><Info of="sms" /></div></div>
       <button type="button" className="plain" onClick={() => openSheet({ kind: 'sms' })}>وصل کن</button>
-      <button type="button" className="round" aria-label="فعلاً نه" onClick={() => void setPrefs({ smsLater: true })}><Icon name="x" size={18} /></button>
+      <button type="button" className="round" aria-label="فعلاً نه" onClick={() => void setPrefs({ smsLater: true })}><Icon name="x" size={20} /></button>
     </div>
   );
 }

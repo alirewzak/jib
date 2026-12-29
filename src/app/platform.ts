@@ -8,7 +8,8 @@ const isTouch = matchMedia('(pointer: coarse)').matches;
 /** The name people know for unlocking without a passcode on this device. */
 export const faceName = isApple ? 'چهره' : 'ویندوز هلو';
 
-const wide = matchMedia('(min-width: 900px)');
+/** A window as on a laptop. A large phone held sideways is as wide, but not as high. */
+export const wide = matchMedia('(min-width: 900px) and (min-height: 480px)');
 /** Whether there is room for two columns side by side. */
 export const useWide = (): boolean => useSyncExternalStore((l) => {
   wide.addEventListener('change', l);

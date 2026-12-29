@@ -2,29 +2,45 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 
 interface Stay {
   leaving: boolean;
+  /** It has left and is not seen any more, but it may be wanted back. */
+  away: boolean;
   /** It took the place of another one that was still there, so it does not come from anywhere. */
   instead: boolean;
   /** To be called when nothing of it is seen any more. */
   gone: () => void;
 }
-const Staying = createContext<Stay>({ leaving: false, instead: false, gone: () => {} });
+const Staying = createContext<Stay>({ leaving: false, away: false, instead: false, gone: () => {} });
 export const useStay = (): Stay => useContext(Staying);
 /** Longer than anything takes to leave. */
 const LONGEST = 700;
 
-/** Keeps something on the screen after it was closed, until it has been seen leaving. */
-export function Linger<T>({ of, children }: { of: T | null; children: (value: T) => ReactNode }) {
+interface Turn<T> { value: T; n: number; instead: boolean; away: boolean }
+
+function Place({ n, leaving, away, instead, onGone, children }: Omit<Stay, 'gone'> & { n: number; onGone: (n: number) => void; children: ReactNode }) {
+  const gone = useCallback(() => onGone(n), [n, onGone]);
+  const stay = useMemo(() => ({ leaving, away, instead, gone }), [leaving, away, instead, gone]);
+  return <Staying value={stay}>{children}</Staying>;
+}
+
+/**
+ * Keeps something on the screen after it was closed, until it has been seen leaving. What is `kept` stays even longer, out
+ * of sight, and when the very same thing is opened again it comes back with everything that was typed in it.
+ */
+export function Linger<T>({ of, kept, children }: { of: T | null; kept?: unknown; children: (value: T) => ReactNode }) {
   // Each opening is a turn of its own: opened again while still leaving, it starts afresh.
-  const [{ last, shown, turn, instead }, set] = useState({ last: of, shown: of, turn: 0, instead: false });
-  if (last !== of) set({ last: of, shown: of ?? shown, turn: of === null ? turn : turn + 1, instead: of === null ? instead : last !== null });
-  const leaving = of === null && shown !== null;
-  const gone = useCallback(() => set((s) => (s.last === null ? { ...s, shown: null } : s)), []);
+  const [{ last, turns, next }, set] = useState<{ last: T | null; turns: readonly Turn<T>[]; next: number }>(() => (
+    { last: of, turns: of === null ? [] : [{ value: of, n: 0, instead: false, away: false }], next: 1 }));
+  if (last !== of) {
+    const back = kept === undefined ? undefined : turns.find((t) => t.value === of);
+    set({ last: of, next: next + 1, turns: of === null ? turns
+      : [...turns.filter((t) => t !== back && t.value === kept), { value: of, n: back?.n ?? next, instead: last !== null, away: false }] });
+  }
+  const gone = useCallback((n: number) => set((s) => ({ ...s, turns: s.turns.map((t) => (t.n === n && t.value !== s.last ? { ...t, away: true } : t)) })), []);
   useEffect(() => {
-    if (!leaving) return;
-    const timer = setTimeout(gone, LONGEST);
+    if (of !== null) return;
+    const timer = setTimeout(() => set((s) => (s.last === null ? { ...s, turns: s.turns.map((t) => ({ ...t, away: true })) } : s)), LONGEST);
     return () => clearTimeout(timer);
-  }, [leaving, gone]);
-  const stay = useMemo(() => ({ leaving, instead, gone }), [leaving, instead, gone]);
-  const value = of ?? shown;
-  return value === null ? null : <Staying key={turn} value={stay}>{children(value)}</Staying>;
+  }, [of]);
+  return turns.filter((t) => t.value === of || t.value === kept || !t.away)
+    .map((t) => <Place key={t.n} n={t.n} leaving={t.value !== of} away={t.away} instead={t.instead} onGone={gone}>{children(t.value)}</Place>);
 }

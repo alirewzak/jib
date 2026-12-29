@@ -57,9 +57,11 @@ function useDrop(page: Tab) {
       const tab = nav.current!.querySelector<HTMLElement>('.half [aria-current]');
       const el = drop.current!;
       const from = was.current;
-      was.current = tab && { left: tab.offsetLeft, width: tab.offsetWidth };
-      if (!tab) return;
-      const { left, width } = was.current!;
+      if (!tab) return void (was.current = null);
+      const box = tab.getBoundingClientRect();
+      const { width } = box;
+      const left = box.left - nav.current!.getBoundingClientRect().left;
+      was.current = { left, width };
       el.style.left = `${left}px`;
       el.style.width = `${width}px`;
       // It is in its new place at once, and only seen to come from the old one.
@@ -89,7 +91,7 @@ export function Nav({ page: at, filtered }: { page: Page; filtered: boolean }) {
       <span ref={drop} className="here" data-off={page === 'settings' || undefined} aria-hidden="true">
         <span key={page}>{TABS.map((t) => <i key={t.page} data-hue={t.hue} data-on={t.page === page || undefined} />)}</span>
       </span>
-      <button type="button" className="add" onClick={openNew}><Icon name="plus" size={27} /><span>ثبت</span></button>
+      <button type="button" className="add" onClick={openNew}><Icon name="plus" size={26} /><span>ثبت</span></button>
       <div className="half">{TABS.slice(0, 2).map(tab)}</div>
       <div className="half">{TABS.slice(2, 4).map(tab)}</div>
       {tab(TABS[4]!)}

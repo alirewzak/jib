@@ -65,6 +65,33 @@ export interface NoteStart { id?: string; place?: string }
 export const noting = cell<NoteStart | null>(null);
 const isCovered = (): boolean => sheet.get() !== null || noting.get() !== null;
 
+export interface ToastState { id: number; text: string; warn: boolean; icon?: string; undo?: () => void }
+export const toast = cell<ToastState | null>(null);
+let said = 0;
+export const say = (text: string, more: Partial<ToastState> = {}): void => toast.set({ id: ++said, text, warn: false, ...more });
+
+/** What there is to say when one of the two is closed as it is, because something that was typed in it is not saved. */
+const unsaved = { sheet: '', note: '' };
+export const setUnsaved = (which: keyof typeof unsaved, words: string): void => void (unsaved[which] = words);
+/** What was closed like that. For as long as the way back is offered it stays out of sight, just as it was. */
+export const kept = cell<SheetState | NoteStart | null>(null);
+let offer: ToastState | null = null;
+toast.follow(() => {
+  if (!offer || toast.get() === offer) return;
+  offer = null;
+  kept.set(null);
+});
+function shut(which: keyof typeof unsaved): void {
+  const words = unsaved[which];
+  unsaved[which] = '';
+  const [was, reopen] = which === 'note' ? [noting.get(), () => openNote(was as NoteStart)] : [sheet.get(), () => openSheet(was as SheetState)];
+  (which === 'note' ? noting : sheet).set(null);
+  if (!was || !words) return;
+  say(words, { undo: reopen });
+  offer = toast.get();
+  kept.set(was);
+}
+
 // Where there is a button for going back, an open sheet has a place of its own in the history, so that going back closes
 // the sheet and leaves the page where it was. An iPhone has no such button. There every place in the history only means
 // that a swipe along the edge brings up a picture of an old page, so on an iPhone the app keeps to one place.
@@ -96,7 +123,7 @@ function leavePlace(): void {
   history.back();
 }
 export function closeSheet(): void {
-  sheet.set(null);
+  shut('sheet');
   leavePlace();
 }
 export function openNote(start: NoteStart): void {
@@ -104,14 +131,14 @@ export function openNote(start: NoteStart): void {
   noting.set(start);
 }
 export function closeNote(): void {
-  noting.set(null);
+  shut('note');
   leavePlace();
 }
 addEventListener('popstate', () => {
   if (stepping) stepped();
   else {
     placed = false;
-    (noting.get() ? noting : sheet).set(null);
+    shut(noting.get() ? 'note' : 'sheet');
   }
   // Another sheet was opened before the step arrived, or there is one below what was just closed: it gets its place back.
   if (isCovered()) takePlace();
@@ -123,14 +150,12 @@ export function useSave(): (work: () => Promise<void | (() => void)>) => void {
   return (work) => {
     if (busy.current) return;
     busy.current = true;
-    work().then((next) => (next ?? closeSheet)(), () => void (busy.current = false));
+    work().then((next) => {
+      setUnsaved(noting.get() ? 'note' : 'sheet', '');
+      (next ?? closeSheet)();
+    }, () => void (busy.current = false));
   };
 }
-
-export interface ToastState { id: number; text: string; warn: boolean; icon?: string; undo?: () => void }
-export const toast = cell<ToastState | null>(null);
-let said = 0;
-export const say = (text: string, more: Partial<ToastState> = {}): void => toast.set({ id: ++said, text, warn: false, ...more });
 
 /** The last money that went into the pocket or out of it, so that the first page can show it happen. */
 export interface Moved { key: string; way: 'in' | 'out'; amount: number; icon: string }

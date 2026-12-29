@@ -11,7 +11,7 @@ import {
   adoptFile, changePass, createVault, hasVault, loadRecords, makeFile, openFile, openVault, rawKey, saveRecords, type Vault,
 } from '../vault/vault.ts';
 import { sampleRecords } from './sample.ts';
-import { closeNote, closeSheet, go, say } from './ui.ts';
+import { closeNote, closeSheet, go, say, toast } from './ui.ts';
 
 /** Choices of this device only. */
 export interface Prefs {
@@ -242,6 +242,8 @@ export function lock(): void {
   vault = null;
   closeNote();
   closeSheet();
+  // What it offers belongs to a page that is not there any more.
+  toast.set(null);
   set({ phase: 'locked', records: EMPTY, broken: 0 });
 }
 

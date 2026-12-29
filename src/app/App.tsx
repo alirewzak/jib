@@ -18,7 +18,7 @@ import { Settings } from './settings.tsx';
 import { FeedSheet, JoinedSheet, SmsSheet } from './sms.tsx';
 import { Spending } from './spending.tsx';
 import { boot, leaveSample, useStore, watch } from './store.ts';
-import { noting, openNew, openSheet, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
+import { kept, noting, openNew, openSheet, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
 import { update } from './update.ts';
 
 const PAGES: Record<Page, () => React.JSX.Element> = { home: Home, spending: Spending, budget: BudgetPage, accounts: AccountsPage, settings: Settings, group: GroupPage };
@@ -39,9 +39,9 @@ function sheetOf(s: SheetState): React.JSX.Element {
   }
 }
 
-const Sheets = () => <Linger of={sheet.use()}>{sheetOf}</Linger>;
+const Sheets = () => <Linger of={sheet.use()} kept={kept.use()}>{sheetOf}</Linger>;
 /** Above whatever sheet is open. */
-const Notes = () => <Linger of={noting.use()}>{(start) => <NoteSheet {...start} />}</Linger>;
+const Notes = () => <Linger of={noting.use()} kept={kept.use()}>{(start) => <NoteSheet {...start} />}</Linger>;
 /** By then the page has come to rest. */
 const NOTES_AFTER = 1_500;
 
@@ -57,10 +57,10 @@ function Message({ of: t }: { of: ToastState }) {
     if (leaving) goAway(ref.current!, { transform: ['none', 'translateY(60px) scale(.8)'], opacity: [1, 0] }, 220).finished.then(gone, () => {});
   }, [leaving, gone]);
   return (
-    <div ref={ref} className={t.warn ? 'toast warn' : 'toast'} data-leaving={leaving || undefined}>
-      {t.icon && <span className="play"><Patch icon={t.icon} size={19} /></span>}
+    <div ref={ref} className={t.warn ? 'toast warn' : 'toast'} data-leaving={leaving || undefined} onClick={() => toast.set(null)}>
+      {t.icon && <span className="play"><Patch icon={t.icon} size={20} /></span>}
       <span>{t.text}</span>
-      {t.undo && <button type="button" onClick={() => { t.undo!(); toast.set(null); }}>برگردان</button>}
+      {t.undo && <button type="button" onClick={t.undo}>برگردان</button>}
       {t.undo && <i className="runs-out" style={{ animationDuration: `${UNDO_FOR}ms` }} aria-hidden="true" />}
     </div>
   );

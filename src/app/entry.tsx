@@ -10,7 +10,7 @@ import { Jib } from './mascot.tsx';
 import { AmountZone, Chip, Icon, Kinds, Money, nameOf, Patch, Tiles, type Tile, TomanField, usableTiles } from './parts.tsx';
 import { AccountPick, DayPick } from './picks.tsx';
 import { recordTxn, removeTxn } from './record.ts';
-import { Sheet } from './sheet.tsx';
+import { Sheet, useChanged } from './sheet.tsx';
 import { change, type Data, useData, useStore } from './store.ts';
 import { closeSheet, openSheet, say, useSave } from './ui.ts';
 
@@ -46,6 +46,8 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   /** How many times saving was tried with something missing. */
   const [asked, setAsked] = useState(0);
   const saving = useSave();
+  const typed = useChanged(amount, note.trim(), fee);
+  const changed = useChanged(kind, accountId, toId, day, time, early, categoryId, source) || typed;
 
   const field = useRef<HTMLInputElement>(null);
   const type = (): void => field.current!.focus({ preventScroll: true });
@@ -96,11 +98,11 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   }));
 
   return (
-    <Sheet tall title={old ? 'ویرایش' : 'چی شد؟'} onClose={closeSheet} head={
+    <Sheet tall title={old ? 'ویرایش' : 'چی شد؟'} onClose={closeSheet} unsaved={old ? changed && 'change' : typed && 'new'} head={
       <Kinds label="نوع" value={kind} onPick={(k) => { setKind(k); setPanel('none'); }} of={KINDS.filter(([k]) => k !== 'move' || active.length > 1 || old?.kind === 'move')} />
     } foot={(old || kind === 'move') && (
       <>
-        {old && <button type="button" className="plain danger" onClick={() => saving(() => removeTxn(old))}><Icon name="trash" size={19} />پاک کن</button>}
+        {old && <button type="button" className="plain danger" onClick={() => saving(() => removeTxn(old))}><Icon name="trash" size={20} />پاک کن</button>}
         <button type="button" className="main" onClick={() => save({ categoryId, source })}>{old ? 'ذخیره' : 'ثبتِ جابه‌جایی'}</button>
       </>
     )}>
@@ -195,7 +197,7 @@ export function NameSheet({ first = [] }: { first?: readonly string[] | undefine
   return (
     <Sheet title={list.length > 1 ? `${fa(list.length)} مورد مانده` : 'همین یکی مانده'} about="name" onClose={closeSheet} foot={
       <>
-        <button type="button" className="plain" onClick={() => openSheet({ kind: 'entry', id: t.id })}><Icon name="note" size={19} />تغییر</button>
+        <button type="button" className="plain" onClick={() => openSheet({ kind: 'entry', id: t.id })}><Icon name="note" size={20} />تغییر</button>
         <button type="button" className="plain" onClick={() => setSkipped([...skipped, t.id])}>فعلاً رد شو</button>
       </>
     }>

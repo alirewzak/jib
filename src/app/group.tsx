@@ -57,7 +57,7 @@ export function GroupsBox() {
 export function Groups() {
   const data = useData();
   const [on, off] = [data.groups.filter((g) => !g.done), data.groups.filter((g) => g.done)];
-  const add = <button type="button" className="plain" onClick={() => openSheet({ kind: 'group' })}><Icon name="plus" size={19} />جمعِ تازه</button>;
+  const add = <button type="button" className="plain" onClick={() => openSheet({ kind: 'group' })}><Icon name="plus" size={20} />جمعِ تازه</button>;
   return (
     <section className="block groups">
       <header className="block-head"><Title of="groups">دُنگی</Title></header>
@@ -90,7 +90,7 @@ function Standings({ group, all }: { group: Group; all: readonly Standing[] }) {
       <div {...card}>
         <Lights spot={spot} hues={[...all].sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance)).map((s) => hueOfPerson(group.people, s.person.id))} />
         <div className="glow-sum">
-          <h3>{even ? 'حسابِ تو' : balance > 0 ? 'باید به تو برگردد' : 'باید به بقیه بدهی'}</h3>
+          <h2>{even ? 'حسابِ تو' : balance > 0 ? 'باید به تو برگردد' : 'باید به بقیه بدهی'}</h2>
           {even ? <p><b className="even">صافِ صاف</b></p> : <p aria-label={`${short(size)} تومان`} role="text"><b ref={number}>{inShort(size).number}</b> {inShort(size).unit} تومان</p>}
           <p>خرجِ همه {short(spentIn(all))}، سهمِ تو {short(part)}</p>
         </div>
@@ -133,7 +133,7 @@ function Settling({ group, moves, onShare }: { group: Group; moves: readonly Pay
           </li>
         ))}
       </ul>
-      <div className="buttons"><button type="button" className="plain" onClick={onShare}><Icon name="share" size={19} />فرستادنِ حساب برای بقیه</button></div>
+      <div className="buttons"><button type="button" className="plain" onClick={onShare}><Icon name="share" size={20} />فرستادنِ حساب برای بقیه</button></div>
     </section>
   );
 }
@@ -174,7 +174,7 @@ export function GroupPage() {
   };
   const add = (): void => openSheet({ kind: 'cost', group: group.id });
   return (
-    <div className="page narrow">
+    <div className={items.length ? 'page halves' : 'page narrow'}>
       <header className="page-head group-head">
         <button type="button" className="round" aria-label="برگشت" onClick={() => go(query.get('from') === 'home' ? 'home' : 'accounts')}><Icon name="prev" /></button>
         <Title of="group" as="h1">{group.name}</Title>
@@ -188,17 +188,19 @@ export function GroupPage() {
         </div>
       ) : (
         <>
-          <Standings group={group} all={all} />
-          {moves.length > 0 ? <Settling group={group} moves={moves} onShare={() => void share()} /> : (
-            <section className="paper all-even">
-              <div className="finish"><Jib mood="joy" /></div>
-              <h2>همه صاف‌اند</h2>
-              <div className="buttons">
-                {!group.done && <button type="button" className="main" onClick={() => void change<Group>([group, { done: true }]).then(() => say(`${group.name} کنار رفت`, { icon: 'check', undo: () => void change<Group>([group, { done: undefined }]) }), () => {})}>کنارش بگذار</button>}
-                <button type="button" className="plain" onClick={() => void share()}><Icon name="share" size={19} />فرستادنِ حساب</button>
-              </div>
-            </section>
-          )}
+          <div className="column">
+            <Standings group={group} all={all} />
+            {moves.length > 0 ? <Settling group={group} moves={moves} onShare={() => void share()} /> : (
+              <section className="paper all-even">
+                <div className="finish"><Jib mood="joy" /></div>
+                <h2>همه صاف‌اند</h2>
+                <div className="buttons">
+                  {!group.done && <button type="button" className="main" onClick={() => void change<Group>([group, { done: true }]).then(() => say(`${group.name} کنار رفت`, { icon: 'check', undo: () => void change<Group>([group, { done: undefined }]) }), () => {})}>کنارش بگذار</button>}
+                  <button type="button" className="plain" onClick={() => void share()}><Icon name="share" size={20} />فرستادنِ حساب</button>
+                </div>
+              </section>
+            )}
+          </div>
           <section className="block">
             <header className="block-head"><Title of="costs">خرج‌ها</Title><button type="button" className="link" onClick={add}>خرجِ تازه</button></header>
             <div className="receipt">{sortNewest(items).map((t) => <CostRow key={t.id} t={t} group={group} today={today} />)}</div>
@@ -212,6 +214,6 @@ export function GroupPage() {
 /** How much of this month's money went to others or came from them, so that the sum on the first page adds up. */
 export const LentLine = ({ lent }: { lent: Rial }) => (lent === 0 ? null : (
   <button type="button" className="lent" onClick={() => go('accounts')} aria-label={`دُنگی: ${toman(Math.abs(lent))} تومان ${lent > 0 ? 'برای بقیه دادی' : 'از بقیه آمد'}`}>
-    <Icon name="pizza" size={15} /><b>{short(Math.abs(lent))}</b> هم {lent > 0 ? 'برای بقیه دادی' : 'از بقیه آمد'}
+    <Icon name="pizza" size={14} /><b>{short(Math.abs(lent))}</b> هم {lent > 0 ? 'برای بقیه دادی' : 'از بقیه آمد'}
   </button>
 ));

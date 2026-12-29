@@ -35,10 +35,10 @@ export function People({ label, group, picked, mark, onPick, onAll }: {
   return (
     <div className="people" role="group" aria-label={label} data-mark={mark}>
       {onAll && group.people.length >= MANY && (
-        <button type="button" className="everyone" aria-pressed={all} onClick={() => { putKeyboardAway(); onAll(!all); }}><span className="head"><Icon name="users" size={21} /></span><span>همه</span></button>
+        <button type="button" className="everyone" aria-pressed={all} onClick={() => { putKeyboardAway(); onAll(!all); }}><span className="head"><Icon name="users" size={22} /></span><span>همه</span></button>
       )}
       {group.people.map(({ id }) => (
-        <button type="button" key={id} aria-pressed={picked.includes(id)} onClick={() => { putKeyboardAway(); onPick(id); }}><Head group={group} id={id} />{picked.includes(id) && <i className="mark" aria-hidden="true">{mark === 'tick' && <Icon name="check" size={13} />}</i>}<span>{calledOf(group, id)}</span></button>
+        <button type="button" key={id} aria-pressed={picked.includes(id)} onClick={() => { putKeyboardAway(); onPick(id); }}><Head group={group} id={id} />{picked.includes(id) && <i className="mark" aria-hidden="true">{mark === 'tick' && <Icon name="check" size={14} />}</i>}<span>{calledOf(group, id)}</span></button>
       ))}
     </div>
   );

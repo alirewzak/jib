@@ -20,14 +20,20 @@ import { say } from './ui.ts';
 const DAY = 86_400_000;
 export const SHORTEST_PASS = 6;
 
-/** `first` is for the field a sheet opens with. */
-export const PassField = ({ label, value, onChange, fresh = false, autoFocus = false, first = false }: {
+/** A passcode, and an eye to look at what was typed. `first` is for the field a sheet opens with. */
+export function PassField({ label, value, onChange, fresh = false, autoFocus = false, first = false }: {
   label: string; value: string; onChange: (value: string) => void; fresh?: boolean; autoFocus?: boolean; first?: boolean;
-}) => (
-  <label className="field"><span>{label}</span>
-    <input type="password" dir="ltr" autoComplete={fresh ? 'new-password' : 'current-password'} value={value} autoFocus={autoFocus} data-first={first || undefined} onChange={(e) => onChange(e.target.value)} />
-  </label>
-);
+}) {
+  const [seen, setSeen] = useState(false);
+  return (
+    <div className="secret">
+      <label className="field"><span>{label}</span>
+        <input type={seen ? 'text' : 'password'} dir="ltr" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete={fresh ? 'new-password' : 'current-password'} value={value} autoFocus={autoFocus} data-first={first || undefined} onChange={(e) => onChange(e.target.value)} />
+      </label>
+      <button type="button" className="round" aria-label="دیدنِ نوشته" aria-pressed={seen} onMouseDown={(e) => e.preventDefault()} onClick={() => setSeen(!seen)}><Icon name={seen ? 'eye-off' : 'eye'} size={20} /></button>
+    </div>
+  );
+}
 
 /** Lets the phone's password app keep the passcode under a clear name. */
 export const PassName = () => <input className="away" type="text" autoComplete="username" value="Jib" readOnly tabIndex={-1} aria-hidden="true" />;
@@ -205,62 +211,69 @@ export function Settings() {
   const days = prefs.lastBackup === null ? null : Math.floor((Date.now() - prefs.lastBackup) / DAY);
 
   return (
-    <div className="page narrow">
+    <div className="page halves">
       <header className="page-head"><h1>تنظیمات</h1></header>
 
-      <section className="paper group">
-        <header><Title of="backup">پشتیبان و دستگاهِ دیگر</Title></header>
-        <Item icon="save" title="ساختنِ فایلِ پشتیبان" note={days === null ? 'هنوز نگرفته‌ای' : days === 0 ? 'امروز گرفته‌ای' : `${fa(days)} روز پیش گرفته‌ای`}>
-          <button type="button" className="plain" onClick={() => void backup()}>بساز</button>
-        </Item>
-        <Item icon="file" title="باز کردنِ یک فایل" note="با همین داده یکی می‌شود؛ چیزی پاک نمی‌شود.">
-          <button type="button" className="plain" onClick={() => void bring()}>باز کن</button>
-        </Item>
-        <Item icon="check" title="کدِ داده‌ی این دستگاه" note="اگر روی گوشی و لپ‌تاپ یکی بود، داده‌هایشان یکی است."><strong className="code">{fa(code)}</strong></Item>
-        <details className="more">
-          <summary>چطور گوشی و لپ‌تاپ را یکی کنم؟</summary>
-          <ol className="how">
-            <li>روی دستگاهی که تازه‌تر است فایل بساز و برای خودت بفرست.</li>
-            <li>روی آن یکی همین‌جا بازش کن.</li>
-            <li>اگر روی هر دو چیزی نوشته‌ای، یک فایل هم از دومی برای اولی ببر. بعد کدِ هر دو یکی می‌شود.</li>
-          </ol>
-        </details>
-      </section>
-
-      <SmsGroup />
-
-      <section className="paper group">
-        <header><Title of="lock">قفل</Title><button type="button" className="link" onClick={lock}>الان قفل کن</button></header>
-        {canFace && (
-          <Item icon="face" title={`باز شدن با ${faceName}`} note={face ? 'روشن است' : 'به‌جای زدنِ رمز'}>
-            <button type="button" className="plain" onClick={() => (face ? void forgetFace() : setOpen('face'))}>{face ? 'خاموش کن' : 'روشن کن'}</button>
-          </Item>
-        )}
-        <Item icon="clock" title="قفلِ خودکار">
-          <select aria-label="قفلِ خودکار" value={prefs.lockAfter} onChange={(e) => void setPrefs({ lockAfter: Number(e.target.value) })}>
-            <option value={0}>همان لحظه</option><option value={1}>بعد از ۱ دقیقه</option><option value={5}>بعد از ۵ دقیقه</option><option value={15}>بعد از ۱۵ دقیقه</option>
-          </select>
-        </Item>
-        <Item icon="lock" title="رمز" note="راهِ برگشت ندارد؛ در برنامه‌ی رمزهای گوشی نگهش دار.">
-          <button type="button" className="plain" onClick={() => setOpen('pass')}>عوض کن</button>
-        </Item>
-      </section>
-
-      {!isInstalled && (
+      <div className="column">
         <section className="paper group">
-          <header><Title of="install">نصب</Title></header>
-          {install ? <Item icon="laptop" title="نصب روی ویندوز" note="مثلِ یک برنامه‌ی معمولی باز می‌شود."><button type="button" className="plain" onClick={install}>نصب کن</button></Item>
-            : isApple ? <InstallSteps /> : <p className="soft">در مرورگرِ اج از منوی بالا نصبِ همین سایت به‌عنوانِ برنامه را بزن.</p>}
+          <header><Title of="backup">پشتیبان و دستگاهِ دیگر</Title></header>
+          <Item icon="save" title="ساختنِ فایلِ پشتیبان" note={days === null ? 'هنوز نگرفته‌ای' : days === 0 ? 'امروز گرفته‌ای' : `${fa(days)} روز پیش گرفته‌ای`}>
+            <button type="button" className="plain" onClick={() => void backup()}>بساز</button>
+          </Item>
+          <Item icon="file" title="باز کردنِ یک فایل" note="با همین داده یکی می‌شود؛ چیزی پاک نمی‌شود.">
+            <button type="button" className="plain" onClick={() => void bring()}>باز کن</button>
+          </Item>
+          <Item icon="check" title="کدِ داده‌ی این دستگاه" note="اگر روی گوشی و لپ‌تاپ یکی بود، داده‌هایشان یکی است."><strong className="code">{fa(code)}</strong></Item>
+          <details className="more">
+            <summary>چطور گوشی و لپ‌تاپ را یکی کنم؟</summary>
+            <ol className="how">
+              <li>روی دستگاهی که تازه‌تر است فایل بساز و برای خودت بفرست.</li>
+              <li>روی آن یکی همین‌جا بازش کن.</li>
+              <li>اگر روی هر دو چیزی نوشته‌ای، یک فایل هم از دومی برای اولی ببر. بعد کدِ هر دو یکی می‌شود.</li>
+            </ol>
+          </details>
         </section>
-      )}
 
-      <NotesGroup />
+        <SmsGroup />
+      </div>
 
-      <section className="paper group">
-        <header><Title of="version">درباره</Title></header>
-        <Item icon="phone" title={`جیب، نسخه‌ی ${fa(__VERSION__)}`} note="همه‌چیز فقط روی همین دستگاه است. برنامه چیزی به جایی نمی‌فرستد." />
-        <Item icon="trash" title="پاک کردنِ همه‌چیز"><button type="button" className="plain danger" onClick={() => setOpen('wipe')}>پاک کن</button></Item>
-      </section>
+      <div className="column">
+        <section className="paper group">
+          <header><Title of="lock">قفل</Title><button type="button" className="link" onClick={lock}>الان قفل کن</button></header>
+          {canFace && (
+            <Item icon="face" title={`باز شدن با ${faceName}`} note={face ? 'روشن است' : 'به‌جای زدنِ رمز'}>
+              <button type="button" className="plain" onClick={() => (face ? void forgetFace() : setOpen('face'))}>{face ? 'خاموش کن' : 'روشن کن'}</button>
+            </Item>
+          )}
+          <Item icon="clock" title="قفلِ خودکار">
+            <span className="pick">
+              <select aria-label="قفلِ خودکار" value={prefs.lockAfter} onChange={(e) => void setPrefs({ lockAfter: Number(e.target.value) })}>
+                <option value={0}>همان لحظه</option><option value={1}>بعد از ۱ دقیقه</option><option value={5}>بعد از ۵ دقیقه</option><option value={15}>بعد از ۱۵ دقیقه</option>
+              </select>
+              <Icon name="next" size={16} />
+            </span>
+          </Item>
+          <Item icon="lock" title="رمز" note="راهِ برگشت ندارد؛ در برنامه‌ی رمزهای گوشی نگهش دار.">
+            <button type="button" className="plain" onClick={() => setOpen('pass')}>عوض کن</button>
+          </Item>
+        </section>
+
+        {!isInstalled && (
+          <section className="paper group">
+            <header><Title of="install">نصب</Title></header>
+            {install ? <Item icon="laptop" title="نصب روی ویندوز" note="مثلِ یک برنامه‌ی معمولی باز می‌شود."><button type="button" className="plain" onClick={install}>نصب کن</button></Item>
+              : isApple ? <InstallSteps /> : <p className="soft">در مرورگرِ اج از منوی بالا نصبِ همین سایت به‌عنوانِ برنامه را بزن.</p>}
+          </section>
+        )}
+
+        <NotesGroup />
+
+        <section className="paper group">
+          <header><Title of="version">درباره</Title></header>
+          <Item icon="phone" title={`جیب، نسخه‌ی ${fa(__VERSION__)}`} note="همه‌چیز فقط روی همین دستگاه است. برنامه چیزی به جایی نمی‌فرستد." />
+          <Item icon="trash" title="پاک کردنِ همه‌چیز"><button type="button" className="plain danger" onClick={() => setOpen('wipe')}>پاک کن</button></Item>
+        </section>
+      </div>
 
       <Linger of={open}>{(which) => (which === 'pass' ? <PassSheet onClose={close} /> : which === 'face' ? <FaceSheet onClose={close} /> : <WipeSheet onClose={close} />)}</Linger>
       <Linger of={file}>{(text) => <FilePassSheet text={text} onClose={() => setFile(null)} />}</Linger>

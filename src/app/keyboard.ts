@@ -15,6 +15,8 @@ const LEAST = 120;
 const COMES_IN = 900;
 /** The number keyboard of an iPhone. After the first time the real height is known. */
 const USUAL = 336;
+/** Held sideways a phone is low, and its keyboard with it: no keyboard takes more than this part of the screen. */
+const MOST = 0.55;
 const TYPED = 'input:not([type=checkbox], [type=radio], [type=time], [type=file]), textarea';
 
 /** The one on top, when there are two. */
@@ -31,7 +33,8 @@ function measure(): void {
   const up = gone > LEAST && view.scale < 1.02;
   put(up ? gone : 0);
   const { phase, prefs } = getState();
-  if (up && phase === 'open' && gone !== prefs.keyboard && typing()?.inputMode === 'numeric') {
+  const upright = root.clientHeight > root.clientWidth;
+  if (up && upright && phase === 'open' && gone !== prefs.keyboard && typing()?.inputMode === 'numeric') {
     setPrefs({ keyboard: gone }).catch(() => { /* only a comfort */ });
   }
 }
@@ -43,7 +46,7 @@ let waiting = 0;
  */
 export function makeRoom(field: EventTarget | null | undefined): void {
   if (!isTouch || !(field instanceof HTMLElement) || !field.matches(TYPED)) return;
-  const height = getState().prefs.keyboard || USUAL;
+  const height = Math.min(getState().prefs.keyboard || USUAL, Math.round(root.clientHeight * MOST));
   put(height);
   clearTimeout(waiting);
   waiting = window.setTimeout(measure, COMES_IN);

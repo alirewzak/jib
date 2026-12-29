@@ -9,7 +9,7 @@ import { Icon, Item, Kinds, Patch } from './parts.tsx';
 import { drawSmall, readPicture } from './pictures.ts';
 import { giveFile, isApple } from './platform.ts';
 import { placeName, reportOf } from './report.ts';
-import { Sheet } from './sheet.tsx';
+import { Sheet, useChanged } from './sheet.tsx';
 import { useStore } from './store.ts';
 import { closeNote, type NoteStart, openNote, say, useSave } from './ui.ts';
 
@@ -47,6 +47,7 @@ export function NoteSheet({ id, place }: NoteStart) {
   const [text, setText] = useState(old?.text ?? '');
   const [pictures, setPictures] = useState<readonly Shot[]>(old?.pictures ?? []);
   const [missed, setMissed] = useState(0);
+  const changed = useChanged(text.trim(), pictures.map((p) => p.id), old && kind);
   const saving = useSave();
   const field = useRef<HTMLTextAreaElement>(null);
   const added = useRef(new Map<string, Bytes>());
@@ -98,9 +99,9 @@ export function NoteSheet({ id, place }: NoteStart) {
   const about = placeName(old ? old.place : place);
 
   return (
-    <Sheet tall over title={old ? 'ویرایش' : 'یک مشکل یا ایده'} about="note" onClose={closeNote} foot={
+    <Sheet tall over title={old ? 'ویرایش' : 'یک مشکل یا ایده'} about="note" onClose={closeNote} unsaved={changed && (old ? 'change' : 'new')} foot={
       <>
-        {old && <button type="button" className="plain danger" onClick={() => drop(old)}><Icon name="trash" size={19} />پاک کن</button>}
+        {old && <button type="button" className="plain danger" onClick={() => drop(old)}><Icon name="trash" size={20} />پاک کن</button>}
         <button type="button" className="main" onClick={save}>{old ? 'ذخیره' : 'ثبت'}</button>
       </>
     }>
@@ -111,7 +112,7 @@ export function NoteSheet({ id, place }: NoteStart) {
         {missed > 0 && !text.trim() && !pictures.length && <p key={missed} className="hint warn nope">چند کلمه بنویس یا یک عکس بگذار.</p>}
         <div className="shots">
           {pictures.length < MOST && (
-            <label className="shot-add"><Icon name="camera" size={24} /><span>عکس بگذار</span>
+            <label className="shot-add"><Icon name="camera" size={22} /><span>عکس بگذار</span>
               <input className="away" type="file" accept="image/*" multiple onChange={(e) => { take([...e.target.files ?? []]); e.target.value = ''; }} />
             </label>
           )}
@@ -131,7 +132,7 @@ function NoteRow({ note }: { note: Note }) {
     <button type="button" className="row" onClick={() => openNote({ id: note.id })}>
       <Patch icon={PICTURE[note.kind]} />
       <span className="row-main told-as"><b>{note.text || 'فقط عکس'}</b><small>{about.join('، ')}</small></span>
-      <Icon name="next" size={18} />
+      <Icon name="next" size={20} />
     </button>
   );
 }

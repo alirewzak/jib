@@ -22,7 +22,9 @@ function place(bubble: HTMLElement, from: DOMRect): void {
   const { offsetWidth: width, offsetHeight: height } = bubble;
   const under = height <= below || below >= above;
   const middle = from.left + from.width / 2;
-  const left = Math.min(Math.max(middle - width / 2, EDGE), document.documentElement.clientWidth - EDGE - width);
+  // The layer knows how far the sides are, also when a phone is held sideways and has its camera there.
+  const { paddingLeft, paddingRight } = getComputedStyle(bubble.parentElement!);
+  const left = Math.min(Math.max(middle - width / 2, parseFloat(paddingLeft)), document.documentElement.clientWidth - parseFloat(paddingRight) - width);
   bubble.style.left = `${left}px`;
   bubble.style.top = `${under ? from.bottom + GAP : from.top - GAP - height}px`;
   bubble.style.transformOrigin = `${middle - left}px ${under ? -GAP - from.height / 2 : height + GAP + from.height / 2}px`;
@@ -71,7 +73,7 @@ function Bubble({ of, from, onClose }: { of: AboutId; from: RefObject<HTMLElemen
     <div ref={layer} popover="manual" className="about" data-leaving={leaving || undefined} onMouseDown={(e) => e.preventDefault()} onClick={onClose}>
       <div ref={bubble} className="about-in" role="note">
         <div className="about-say"><Jib greet /><p>{text}</p></div>
-        {parts.length > 0 && <ul>{parts.map(([icon, about]) => <li key={icon}><span><Icon name={icon} size={17} /></span>{about}</li>)}</ul>}
+        {parts.length > 0 && <ul>{parts.map(([icon, about]) => <li key={icon}><span><Icon name={icon} size={16} /></span>{about}</li>)}</ul>}
         {!noting.get() && <button type="button" className="about-note" onClick={() => openNote({ place: of })}><Icon name="note" size={16} />مشکلی دیدی یا ایده‌ای داری؟</button>}
       </div>
     </div>
@@ -85,7 +87,7 @@ export function Info({ of }: { of: AboutId }) {
   return (
     <>
       <button type="button" className="info" aria-label={`راهنمای ${ABOUT[of].name}`} aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}>
-        <span ref={picture}><Icon name="info" size={19} /></span>
+        <span ref={picture}><Icon name="info" size={20} /></span>
       </button>
       <Linger of={open ? of : null}>{(id) => <Bubble of={id} from={picture} onClose={() => setOpen(false)} />}</Linger>
     </>

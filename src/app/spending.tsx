@@ -117,35 +117,34 @@ export function Spending() {
         <Title of="spending" as="h1">تراکنش‌ها</Title>
         <MonthSwitch month={month} last={monthOf(today)} onChange={(m) => { setMonth(m); setPicked(null); }} />
       </header>
-      {!onlyIn && (
-        <div className="tools">
-          {finding || wide ? (
-            <label className="search"><Icon name="search" size={19} /><input type="search" autoFocus={finding} aria-label="جست‌وجو" placeholder="جست‌وجو در همه‌ی ماه‌ها" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
-          ) : <Kinds label="نما" value={view} of={VIEWS} onPick={setView} />}
-          {!wide && (
-            <button type="button" className="round" aria-label={finding ? 'بستنِ جست‌وجو' : 'جست‌وجو'} onClick={() => { setFinding(!finding); setSearch(''); }}><Icon name={finding ? 'x' : 'search'} /></button>
+      <div className="with-calendar">
+        <div className="column">
+          {!onlyIn && (
+            <div className="tools">
+              {finding || wide ? (
+                <label className="search"><Icon name="search" size={20} /><input type="search" autoFocus={finding} aria-label="جست‌وجو" placeholder="جست‌وجو در همه‌ی ماه‌ها" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+              ) : <Kinds label="نما" value={view} of={VIEWS} onPick={setView} />}
+              {!wide && (
+                <button type="button" className="round" aria-label={finding ? 'بستنِ جست‌وجو' : 'جست‌وجو'} onClick={() => { setFinding(!finding); setSearch(''); }}><Icon name={finding ? 'x' : 'search'} /></button>
+              )}
+            </div>
           )}
+          {(category || onlyIn) && !words.length && (
+            <section className="only paper">
+              <Patch icon={onlyIn ? 'arrow-down' : data.categories.find((c) => c.id === category)?.icon ?? 'shapes'} size={22} />
+              <div><h2>{onlyIn ? 'پول‌هایی که آمد' : nameOf(data.categories, category!)}</h2><p>{about}</p>{trade && <p className="soft">{trade}</p>}</div>
+              <button type="button" className="round" aria-label="دیدنِ همه" onClick={() => go('spending')}><Icon name="x" size={20} /></button>
+            </section>
+          )}
+          {!category && !onlyIn && !words.length && (
+            <div className="flow">
+              <p className="went"><span><Icon name="arrow-up" size={14} />خرج شد</span><b>{short(total.out)}</b></p>
+              <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={14} />آمد</span><b>{short(total.in)}</b></button>
+            </div>
+          )}
+          {onlyIn && !words.length && <WhereFrom txns={data.txns} month={month} />}
+          {calendar && <Calendar month={month} txns={own} picked={picked} today={today} onPick={(d) => { setPicked(d === picked ? null : d); setSearch(''); }} />}
         </div>
-      )}
-      {(category || onlyIn) && !words.length && (
-        <section className="only paper">
-          <Patch icon={onlyIn ? 'arrow-down' : data.categories.find((c) => c.id === category)?.icon ?? 'shapes'} size={24} />
-          <div><h2>{onlyIn ? 'پول‌هایی که آمد' : nameOf(data.categories, category!)}</h2><p>{about}</p>{trade && <p className="soft">{trade}</p>}</div>
-          <button type="button" className="round" aria-label="دیدنِ همه" onClick={() => go('spending')}><Icon name="x" size={19} /></button>
-        </section>
-      )}
-      {!category && !onlyIn && !words.length && (
-        <div className="flow">
-          <p className="went"><span><Icon name="arrow-up" size={15} />خرج شد</span><b>{short(total.out)}</b></p>
-          <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={15} />آمد</span><b>{short(total.in)}</b></button>
-        </div>
-      )}
-      {onlyIn && !words.length && <WhereFrom txns={data.txns} month={month} />}
-
-      <div className={calendar ? 'with-calendar' : ''}>
-        {calendar && (
-          <div><Calendar month={month} txns={own} picked={picked} today={today} onPick={(d) => { setPicked(d === picked ? null : d); setSearch(''); }} /></div>
-        )}
         <div className="days">
           {shown.length ? <Days txns={shown} data={data} today={today} /> : (
             <div className="empty">

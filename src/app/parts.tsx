@@ -9,16 +9,17 @@ import { type IconName, SHAPES } from './shapes.ts';
 import { type Data, useStore } from './store.ts';
 import { openSheet } from './ui.ts';
 
-export function Icon({ name, size = 22 }: { name: string; size?: number }) {
+/** Drawn in one of five sizes: 14, 16, 20, 22 or 26. A small one has a stronger line, so that all of them look equally heavy. */
+export function Icon({ name, size = 22 }: { name: string; size?: 14 | 16 | 20 | 22 | 26 }) {
   const shape = SHAPES[name as IconName] ?? SHAPES.shapes;
   return (
-    <svg className="icon" data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+    <svg className="icon" data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={size < 20 ? 2.4 : 2}
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: shape }} />
   );
 }
 
 /** A picture on a drop of coloured glass. The colour belongs to the picture, so it is the same everywhere. */
-export const Patch = ({ icon, size = 21 }: { icon: string; size?: number }) => <span className="patch" data-hue={hueOf(icon)}><Icon name={icon} size={size} /></span>;
+export const Patch = ({ icon, size = 22 }: { icon: string; size?: ComponentProps<typeof Icon>['size'] }) => <span className="patch" data-hue={hueOf(icon)}><Icon name={icon} size={size} /></span>;
 
 /** A row of a settings group. */
 export const Item = ({ icon, title, note, children }: { icon: string; title: string; note?: ReactNode; children?: ReactNode }) => (
@@ -73,7 +74,7 @@ export function Amount({ ref, first, value, onChange, onEnter, missed = 0 }: {
 }) {
   const text = value ? toman(value) : '';
   return (
-    <label className={text ? 'amount' : 'amount zero'} style={text ? { fontSize: `${Math.min(2.9, 35 / text.length)}rem` } : undefined}>
+    <label className={text ? 'amount' : 'amount zero'} style={text ? { fontSize: `${Math.min(2.75, 35 / text.length)}rem` } : undefined}>
       <span className="typed">
         {text ? <Digits text={text} /> : <span key={missed} className={missed ? 'nope' : undefined} aria-hidden="true">چقدر؟</span>}
         <TomanField ref={ref} data-first={first || undefined} aria-label="مبلغ، به تومان" value={value || null} onChange={(v) => onChange(v ?? 0)}
@@ -105,7 +106,7 @@ export function AmountZone({ known, missed, value, onChange, children, ...rest }
 
 /** Something about an item that is already filled in, and opens to be changed. */
 export const Chip = ({ icon, label, text, open, onTap }: { icon: string; label: string; text: string; open: boolean; onTap: () => void }) => (
-  <button type="button" className="chip" aria-label={`${label}: ${text}`} aria-expanded={open} onClick={onTap}><Icon name={icon} size={17} /><span>{text}</span></button>
+  <button type="button" className="chip" aria-label={`${label}: ${text}`} aria-expanded={open} onClick={onTap}><Icon name={icon} size={16} /><span>{text}</span></button>
 );
 
 /** A few choices in a row; a drop of glass runs to the picked one. A field that is being typed in keeps the focus, and a phone its keyboard. */
@@ -166,22 +167,23 @@ export const nameOf = (list: readonly (Account | Category)[], id: string | undef
 /** How the app calls somebody when it talks to the user. */
 export const calledOf = (group: Group | undefined, id: string | undefined): string => (id === ME ? 'تو' : group?.people.find((p) => p.id === id)?.name ?? '؟');
 
-function describeShared(t: Txn, data: Data): { title: string; sub: string; icon: string } {
+function describeShared(t: Txn, data: Data, clock: boolean): { title: string; sub: string; icon: string } {
   const { group: id, paid, parts, back } = t.shared!;
   const group = byId(data.groups, id);
   const name = group?.name ?? 'دُنگی';
   const [from, ...more] = Object.keys(paid);
   const own = t.amount > 0 ? `${toman(t.amount)} دادی` : more.length ? 'بقیه دادند' : `${calledOf(group, from)} داد`;
   return back
-    ? { title: t.kind === 'in' ? `${calledOf(group, from)} پس داد` : `به ${calledOf(group, Object.keys(parts)[0])} دادی`, sub: `${name}، ${nameOf(data.accounts, t.accountId)}، ${fa(t.time)}`, icon: 'swap' }
-    : { title: t.note || name, sub: [t.note ? name : '', own, fa(t.time)].filter(Boolean).join('، '), icon: group?.icon ?? 'pizza' };
+    ? { title: t.kind === 'in' ? `${calledOf(group, from)} پس داد` : `به ${calledOf(group, Object.keys(parts)[0])} دادی`, sub: [name, nameOf(data.accounts, t.accountId), clock ? fa(t.time) : ''].filter(Boolean).join('، '), icon: 'swap' }
+    : { title: t.note || name, sub: [t.note ? name : '', own, clock ? fa(t.time) : ''].filter(Boolean).join('، '), icon: group?.icon ?? 'pizza' };
 }
 
 /** What an item is worth to the user: of something that is shared only the own part, whoever paid. */
 export const worthOf = (t: Txn): Rial => (t.shared && !t.shared.back ? t.shared.parts[ME] ?? 0 : t.amount);
 
-export function describe(t: Txn, data: Data): { title: string; sub: string; icon: string } {
-  if (t.shared) return describeShared(t, data);
+/** What an item is called, and in a second line where the money came from and when it was. */
+export function describe(t: Txn, data: Data, clock = true): { title: string; sub: string; icon: string } {
+  if (t.shared) return describeShared(t, data, clock);
   const account = nameOf(data.accounts, t.accountId);
   const kind = t.kind === 'move'
     ? { name: `${account} به ${nameOf(data.accounts, t.toId)}`, icon: 'swap' }
@@ -191,12 +193,12 @@ export function describe(t: Txn, data: Data): { title: string; sub: string; icon
         : byId(SOURCES, t.source) ?? { name: 'هنوز نگفته‌ای از کجا', icon: 'clock' }
       : byId(data.categories, t.categoryId) ?? { name: 'هنوز اسم ندارد', icon: 'clock' };
   const where = t.kind === 'move' ? ['جابه‌جایی', t.fee ? `کارمزد ${toman(t.fee)}` : ''] : [t.note ? kind.name : '', account];
-  return { title: t.note || kind.name, sub: [...where, fa(t.time)].filter(Boolean).join('، '), icon: kind.icon };
+  return { title: t.note || kind.name, sub: [...where, clock ? fa(t.time) : ''].filter(Boolean).join('، '), icon: kind.icon };
 }
 
-/** One line of the receipt. A fresh one is printed onto the paper. */
+/** One line of the receipt. With `today` it says the day, and then the clock would be too much. A fresh one is printed onto the paper. */
 export function TxnRow({ txn, data, today, fresh = false }: { txn: Txn; data: Data; today?: Day; fresh?: boolean }) {
-  const { title, sub, icon } = describe(txn, data);
+  const { title, sub, icon } = describe(txn, data, !today);
   return (
     <button type="button" className={`row ${txn.kind}`} data-fresh={fresh || undefined} onClick={() => openSheet({ kind: txn.shared ? 'cost' : 'entry', id: txn.id })}>
       <Patch icon={icon} />
@@ -235,7 +237,7 @@ export function Tiles({ items, picked, wave = false, onPick }: { items: readonly
       {items.map((t, n) => (
         <button type="button" key={t.id} className="tile" style={{ '--n': n } as CSSProperties} aria-pressed={picked === undefined ? undefined : picked === t.id} data-play={tapped === t.id || undefined}
           onClick={() => { setTapped(t.id); onPick(t.id); }}>
-          <Patch icon={t.icon} size={23} /><span>{t.name}</span>
+          <Patch icon={t.icon} size={22} /><span>{t.name}</span>
         </button>
       ))}
     </div>
