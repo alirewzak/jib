@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { fa } from '../core/digits.ts';
-import { frequent, unnamed } from '../core/ledger.ts';
+import { frequent, guessFor, unnamed } from '../core/ledger.ts';
 import { type Account, ME, MISC_ID, type Source, SOURCES, type Txn } from '../core/model.ts';
 import { type Rial, short, toman } from '../core/money.ts';
 import { type Day, dayLabel, now } from '../core/shamsi.ts';
@@ -183,6 +183,8 @@ export function NameSheet({ first = [] }: { first?: readonly string[] | undefine
   }
   /** Bought there for the first time: where this one goes, the next ones go by themselves. */
   const newShop = t.kind === 'out' && t.note && t.sms && !data.txns.some((o) => o.note === t.note && o.categoryId);
+  const guess = guessFor(t, data.txns);
+  const likely = guess && (t.kind === 'out' ? usableTiles(data).find((c) => c.id === guess.categoryId) : SOURCES.find((s) => s.id === guess.source));
   const answer = async (patch: Partial<Txn>): Promise<void> => {
     await change<Txn>([t, patch]);
     if (list.length === 1 && !skipped.length) {
@@ -201,6 +203,13 @@ export function NameSheet({ first = [] }: { first?: readonly string[] | undefine
         <p className="ask"><b><Money rial={t.amount} /> تومان</b>{t.note && <strong>{t.note}</strong>}{t.kind === 'out' ? 'برای چی بود؟' : 'از کجا آمد؟'}</p>
         <p className="ask-sub">{placeOf(data.accounts, t, today)}</p>
       </div>
+      {likely && (
+        <button type="button" key={`again${t.id}`} className="again" onClick={() => void answer(guess!)}>
+          <Patch icon={likely.icon} size={20} />
+          <span><b>{guess!.note ?? likely.name}</b><small>مثلِ دفعه‌ی قبل</small></span>
+          <i>همین است</i>
+        </button>
+      )}
       <Tiles items={t.kind === 'out' ? [...usableTiles(data), SPLIT] : backTiles(data, SOURCES.filter((s) => s.id !== 'refund'))} onPick={(picked) => {
         if (picked === SPLIT.id) return openSheet(splitUp(data, { id: t.id, naming: first }));
         void answer(t.kind === 'out' ? { categoryId: picked } : { source: picked as Source });

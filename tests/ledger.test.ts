@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Account, Category, Txn } from '../src/core/model.ts';
 import {
-  alertFor, balances, budgetOf, byDay, coveredMonths, frequent, incomeBy, limitAt, monthSum, pocketOf, sameTimeLastMonth, spentBy, suggestLimits,
+  alertFor, balances, budgetOf, byDay, coveredMonths, frequent, guessFor, incomeBy, limitAt, monthSum, pocketOf, sameTimeLastMonth, spentBy, suggestLimits,
   sortNewest, tradeOf, unnamed,
 } from '../src/core/ledger.ts';
 import { RESALE_ID } from '../src/core/model.ts';
@@ -321,6 +321,47 @@ describe('frequent spending', () => {
   test('at most four', () => {
     const list = [1, 2, 3, 4, 5, 6].flatMap((k) => [taxi('1405-10-01', { amount: k * T }), taxi('1405-10-02', { amount: k * T })]);
     expect(frequent(list, '1405-10-07')).toHaveLength(4);
+  });
+});
+
+describe('what an item without a name probably is', () => {
+  const odd = 237 * T;
+  const round = 200 * T;
+  const nameless = (extra: Partial<Txn> = {}) => txn({ amount: odd, day: '1405-10-20', ...extra });
+  const gym = (day: string, extra: Partial<Txn> = {}) => txn({ amount: odd, day, categoryId: 'gym', ...extra });
+
+  test('an odd amount that was there before means the same again', () => {
+    expect(guessFor(nameless(), [gym('1405-09-20')])).toEqual({ categoryId: 'gym' });
+  });
+  test('a round amount says so only when it was there twice', () => {
+    const t = nameless({ amount: round });
+    expect(guessFor(t, [gym('1405-09-20', { amount: round })])).toBeNull();
+    expect(guessFor(t, [gym('1405-09-20', { amount: round }), gym('1405-08-20', { amount: round })])).toEqual({ categoryId: 'gym' });
+  });
+  test('nothing is said when the same amount was for different things', () => {
+    expect(guessFor(nameless(), [gym('1405-09-20'), gym('1405-08-20', { categoryId: 'food' })])).toBeNull();
+  });
+  test('what was long ago does not count any more once there are three newer ones', () => {
+    const newer = ['1405-10-01', '1405-09-01', '1405-08-01'].map((day) => gym(day));
+    expect(guessFor(nameless(), [gym('1405-05-01', { categoryId: 'food' }), ...newer])).toEqual({ categoryId: 'gym' });
+  });
+  test('a note goes along when it was always the same', () => {
+    const list = [gym('1405-09-20', { note: 'شهریه' }), gym('1405-08-20', { note: 'شهریه' })];
+    expect(guessFor(nameless(), list)).toEqual({ categoryId: 'gym', note: 'شهریه' });
+    expect(guessFor(nameless(), [...list, gym('1405-07-20')])).toEqual({ categoryId: 'gym' });
+  });
+  test('money that came in is known by where it came from, but a refund belongs to one purchase only', () => {
+    const came = (source: Txn['source'], day = '1405-09-01') => txn({ kind: 'in', amount: odd, day, ...(source ? { source } : {}) });
+    expect(guessFor(came(undefined), [came('salary')])).toEqual({ source: 'salary' });
+    expect(guessFor(came(undefined), [came('refund')])).toBeNull();
+    expect(guessFor(came(undefined), [gym('1405-09-20')])).toBeNull();
+  });
+  test('a shop is a better hint than an amount, and shared costs, moves and the item itself are none', () => {
+    expect(guessFor(nameless({ note: 'کافه' }), [gym('1405-09-20')])).toBeNull();
+    const shared = { group: 'g', paid: { me: odd }, parts: { me: odd } };
+    expect(guessFor(nameless(), [gym('1405-09-20', { shared }), txn({ kind: 'move', toId: 'cash', amount: odd, categoryId: 'misc' })])).toBeNull();
+    const itself = nameless();
+    expect(guessFor(itself, [itself])).toBeNull();
   });
 });
 

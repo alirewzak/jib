@@ -195,9 +195,18 @@ const scenarios = {
     await app.add(120_000, 'بعداً می‌گویم');
     await page.getByText('۱ مورد هنوز اسم ندارد').click();
     await app.sheet.getByText('برای چی بود؟').waitFor();
+    assert.equal(await app.sheet.locator('.again').count(), 0, 'a guess out of nothing');
     await app.pick('دوستان');
     await app.toast('همه‌ی خرج‌ها اسم دارند');
     assert.equal(await page.getByText('هنوز اسم ندارد').count(), 0);
+
+    // The same odd amount once more: the app has a guess, and one tap is the answer.
+    const friends = number(await app.spentOn('دوستان'));
+    await app.add(120_000, 'بعداً می‌گویم');
+    await page.getByText('۱ مورد هنوز اسم ندارد').click();
+    await app.sheet.getByRole('button', { name: /^دوستان.*مثلِ دفعه‌ی قبل/ }).click();
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(number(await app.spentOn('دوستان')), friends + 120);
 
     // Between own accounts nothing is spent but the fee.
     const before = await app.pocket();
@@ -457,17 +466,17 @@ const scenarios = {
     // Going back closes the sheet and nothing else. The next time it goes to the page before.
     await app.go('budget');
     for (const close of [() => page.goBack(), () => page.keyboard.press('Escape'), () => page.goBack()]) {
-      await page.locator('.purselet').first().click();
+      await page.locator('.ring-cell').first().click();
       await app.sheet.waitFor();
       await close();
       await page.locator('dialog').waitFor({ state: 'detached' });
-      await page.locator('.purselets').waitFor({ timeout: 2_000 });
+      await page.locator('.rings').waitFor({ timeout: 2_000 });
     }
     await page.goBack();
     await page.locator('.purse').waitFor();
     // A link inside a sheet leads on, and is not undone by the sheet closing.
     await app.go('budget');
-    await page.locator('.purselet').first().click();
+    await page.locator('.ring-cell').first().click();
     await app.pick('خرج‌هایش');
     await page.locator('dialog').waitFor({ state: 'detached' });
     await page.waitForTimeout(200);
@@ -492,7 +501,7 @@ const scenarios = {
     await iphone.sheet.waitFor();
     await iphone.page.keyboard.press('Escape');
     await iphone.page.locator('.tab-budget').click({ timeout: 200 });
-    await iphone.page.locator('.purselets').waitFor();
+    await iphone.page.locator('.rings').waitFor();
   },
 
   /** A finger that lands near the edge of a button, and rests as long as a thumb does, is answered. */
@@ -530,7 +539,7 @@ const scenarios = {
       }
     };
     await Promise.all([
-      press('home', '.nav button'), press('home', '.share, .others, .notice, .link'), press('budget', '.purselet, .plain'),
+      press('home', '.nav button'), press('home', '.share, .others, .notice, .link'), press('budget', '.ring-cell, .plain'),
       press('accounts', '.card, .plain'), press('home', '.sheet .tile, .sheet .chip', true), press('home', '.sheet .often button, .sheet .round', true),
     ]);
   },
@@ -644,7 +653,7 @@ const scenarios = {
 
     // A field far down in a sheet is above the keyboard the moment it is touched, before the phone says anything.
     await app.go('budget');
-    await page.locator('.purselet').first().click();
+    await page.locator('.ring-cell').first().click();
     await app.sheet.locator('.change-icon').click();
     await atRest();
     const name = app.sheet.locator('.field input').last();
@@ -663,7 +672,7 @@ const scenarios = {
     // focus, and when it is low, the phone moves the whole page.
     await page.evaluate(() => addEventListener('focus', (e) => { if (e.target.matches?.('input')) window.atFocus = Math.round(e.target.getBoundingClientRect().bottom); }, true));
     for (const part of ['input', 'span']) {
-      await page.locator('.purselet').first().click();
+      await page.locator('.ring-cell').first().click();
       await atRest();
       await name.evaluate((el) => {
         document.activeElement.blur();
@@ -1393,7 +1402,7 @@ const scenarios = {
     assert.ok(everyone.length > 5 && new Set(everyone).size === everyone.length, `the names are ${everyone}`);
     // Every one of them is a category of the budget, or what has no name yet.
     await app.go('budget');
-    const pockets = await page.locator('.purselets').innerText();
+    const pockets = await page.locator('.rings').innerText();
     assert.deepEqual(everyone.filter((n) => n !== 'بی‌اسم' && !pockets.includes(n)), []);
 
     // Coming back it stands there at once, without the show, and folded again.
@@ -1401,6 +1410,7 @@ const scenarios = {
     assert.equal(await card.getAttribute('data-waiting'), null);
     assert.equal((await sum.innerText()).replace(/\s+/g, ' '), full);
     assert.equal(await card.locator('.others').getAttribute('aria-expanded'), 'false');
+    await card.locator('.others').click();
     await card.locator('.share', { hasText: 'بی‌اسم' }).click();
     await app.sheet.waitFor();
     await page.keyboard.press('Escape');
@@ -1655,7 +1665,7 @@ const scenarios = {
     await leave();
 
     await app.go('budget');
-    await page.locator('.purselet').first().click();
+    await page.locator('.ring-cell').first().click();
     await each('a category');
     await leave();
     await app.tap('پیشنهاد از روی خرجِ');
@@ -1938,6 +1948,8 @@ function audit() {
     const size = parseFloat(style.fontSize);
     const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
     if (ratio < (large ? 3 : 4.5)) found.push(`contrast ${ratio.toFixed(2)}: ${el.textContent.trim().slice(0, 30)}`);
+    // The letters of a word are joined. Safari pulls them over each other, or apart; the other browsers do not.
+    if (parseFloat(style.letterSpacing) && /[آ-ی]{2}/.test(el.textContent)) found.push(`letters out of place: ${el.textContent.trim().slice(0, 30)}`);
     if (size < 11.5) found.push(`tiny text ${size}px: ${el.textContent.trim().slice(0, 30)}`);
     if (el.scrollWidth > el.clientWidth + 1 && style.overflow === 'hidden' && style.textOverflow !== 'ellipsis') found.push(`cut: ${el.textContent.trim().slice(0, 30)}`);
   }

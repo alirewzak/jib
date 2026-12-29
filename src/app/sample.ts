@@ -85,7 +85,8 @@ export function sampleRecords(today: Day): Rec[] {
   together(4, '21:30', 'شام', 2_100, ME, everyone, { [ME]: 350, [sara]: 450, [reza]: 500 });
   add('out', addDays(today, -3), '12:00', 0, '', { shared: { group: NORTH, paid: { [mina]: 700 * thousand }, parts: { [reza]: 700 * thousand }, back: true } });
 
-  add('out', addDays(today, -2), '19:12', 450, CARD, {});
+  // The same amount was always for the same thing, so the app has a guess.
+  add('out', addDays(today, -2), '19:12', 390, CARD, {});
   // This one knows its shop from the message with the password.
   add('out', addDays(today, -1), '20:48', 135, CARD, { note: 'کافه‌ی نمونه', sms: ['sample'] });
   return records;

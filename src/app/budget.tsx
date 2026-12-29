@@ -1,62 +1,101 @@
-import { type CSSProperties, useState } from 'react';
+import { type CSSProperties, useId, useState } from 'react';
 import { fa } from '../core/digits.ts';
 import { type BudgetRow, budgetOf, limitAt, spentBy, suggestLimits } from '../core/ledger.ts';
 import { type Category, RESALE_ID } from '../core/model.ts';
-import { type Rial, short } from '../core/money.ts';
+import { inShort, type Rial, short } from '../core/money.ts';
 import { addMonths, type Month, monthName, monthOf } from '../core/shamsi.ts';
+import { Lights, useGlow } from './glow.tsx';
 import { hueOf } from './hues.ts';
 import { Title } from './info.tsx';
-import { Icon, Money, MoneyInput, MonthSwitch, Patch, Thread } from './parts.tsx';
+import { Icon, MoneyInput, MonthSwitch, Patch, Thread } from './parts.tsx';
 import { CATEGORY_ICONS } from './shapes.ts';
 import { Sheet } from './sheet.tsx';
 import { addCategory, change, useData, useStore } from './store.ts';
 import { closeSheet, go, openSheet, say, useSave } from './ui.ts';
 
-/** A small pocket for one category. The note in it sinks while the limit is being spent. */
-function Purselet({ row: { category, spent, limit, left }, onOpen }: { row: BudgetRow; onOpen: () => void }) {
-  const over = left !== null && left < 0;
-  const note = limit ? Math.max(0, left!) / limit : 0;
-  const [figure, about] = limit === null
-    ? [short(spent), category.id === RESALE_ID ? 'سقف نمی‌خواهد' : 'خرج شد، بی‌سقف']
-    : over ? [short(-left!), 'بیشتر از سقف'] : left === 0 ? ['تمام', `سقف ${short(limit)}`] : [short(left!), `مانده از ${short(limit)}`];
+/** Round ends reach a little further than the line itself, so the line is that much shorter, in hundredths of the way around. */
+const ENDS = 3.4;
+
+/** What is left of a limit, as a ring around the picture: whole at the start of the month, and shorter with everything that is spent. */
+function Ring({ share, icon }: { share: number | null; icon: string }) {
+  const colours = useId();
+  const long = (share ?? 0) * 100;
   return (
-    <button type="button" className={over ? 'purselet over' : 'purselet'} data-hue={hueOf(category.icon)} data-open={limit === null || undefined}
-      style={{ '--full': note } as CSSProperties} onClick={onOpen}>
-      <span className="paper-note" aria-hidden="true" />
-      <span className="purselet-in">
-        <Patch icon={category.icon} />
-        <span className="purselet-name">{category.name}</span>
-        <b>{figure}</b>
-        <small>{about}</small>
-      </span>
+    <span className="ring" data-open={share === null || undefined}>
+      <svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="35.5" /></svg>
+      {long > 0 && (
+        <svg className="ring-left" viewBox="0 0 80 80" aria-hidden="true">
+          <defs><linearGradient id={colours} x1="1" y1="0" x2="0" y2="1"><stop /><stop offset="1" /></linearGradient></defs>
+          <circle cx="40" cy="40" r="35.5" style={{ '--way': `url(#${colours})` } as CSSProperties} pathLength={100}
+            {...(long < 100 ? { strokeDasharray: `${Math.max(0.1, long - ENDS)} 100`, strokeDashoffset: -ENDS / 2 } : {})} />
+        </svg>
+      )}
+      <Patch icon={icon} size={23} />
+    </span>
+  );
+}
+
+function RingCell({ row: { category, spent, limit, left }, n, onOpen }: { row: BudgetRow; n: number; onOpen: () => void }) {
+  const over = left !== null && left < 0;
+  const [figure, about] = limit === null
+    ? [spent ? short(spent) : '۰ تومان', category.id === RESALE_ID ? 'برای فروش' : 'بی‌سقف']
+    : over ? [short(-left!), 'بیشتر از سقف'] : [left === 0 ? 'تمام' : short(left!), `از ${short(limit)}`];
+  const said = limit === null ? `${figure} خرج شد، ${about}` : over ? `${figure} ${about}` : left === 0 ? `سقفش تمام شد، ${about}` : `${figure} مانده ${about}`;
+  return (
+    <button type="button" className={over ? 'ring-cell over' : 'ring-cell'} data-hue={over ? 'red' : hueOf(category.icon)} data-open={limit === null || undefined}
+      style={{ '--n': n } as CSSProperties} aria-label={`${category.name}: ${said}`} onClick={onOpen}>
+      <Ring share={limit === null ? null : over ? 1 : left! / (limit || 1)} icon={category.icon} />
+      <span className="ring-name">{category.name}</span>
+      <b>{figure}</b>
+      <small>{about}</small>
     </button>
   );
 }
 
+const titleOf = (month: Month, current: Month, over: boolean): string => {
+  const name = monthName(month);
+  return over ? `بیشتر از سقفِ ${name}` : month < current ? `از سقفِ ${name} ماند` : month > current ? `سقفِ ${name}` : `تا آخرِ ${name} جا داری`;
+};
+
+/** How much room every category still has. The same card of light as on the first page, so it is known at once. */
 export function BudgetPage() {
   const data = useData();
   const today = useStore((s) => s.today);
   const current = monthOf(today);
   const [month, setMonth] = useState<Month>(current);
+  const { card, spot } = useGlow(false);
   const b = budgetOf(data.categories, data.txns, month, today);
-  const mark = month === current ? b.elapsed : undefined;
   const last = addMonths(month, -1);
   const canSuggest = month >= current && [...spentBy(data.txns, last).values()].some((v) => v > 0);
+  const over = (b.left ?? 0) < 0;
+  const room = b.left === null ? null : inShort(Math.abs(b.left), Math.abs(b.left));
 
   return (
     <div className="page">
       <header className="page-head"><Title of="budget" as="h1">بودجه</Title><MonthSwitch month={month} last={addMonths(current, 1)} onChange={setMonth} /></header>
-      {b.limit !== null && b.left !== null ? (
-        <section className="paper room">
-          <p className="middle"><Money rial={Math.abs(b.left)} /> <small>{b.left < 0 ? 'تومان بیشتر از سقف' : 'تومان جا داری'}</small></p>
-          <Thread share={b.spent / b.limit} over={b.left < 0} mark={mark} />
-          <p className="soft">{short(b.spent)} از {short(b.limit)} تومان خرج شده.</p>
-        </section>
-      ) : <p className="say">روی هر دسته بزن و بگو ماهی چقدر می‌خواهی برایش خرج کنی. لازم نیست برای همه بگذاری.</p>}
-
-      <ul className="purselets">
-        {b.rows.map((r) => <li key={r.category.id}><Purselet row={r} onOpen={() => openSheet({ kind: 'category', id: r.category.id, month })} /></li>)}
-      </ul>
+      <div className="where-to">
+        <div {...card}>
+          <Lights spot={spot} hues={[...b.rows].sort((x, y) => y.spent - x.spent).map((r) => hueOf(r.category.icon))} />
+          <div className="glow-sum">
+            {room && b.limit !== null ? (
+              <>
+                <h3>{titleOf(month, current, over)}</h3>
+                <p aria-label={`${short(Math.abs(b.left!))} تومان`} role="text"><b>{room.number}</b> {room.unit} تومان</p>
+                <Thread share={b.spent / (b.limit || 1)} over={over} mark={month === current ? b.elapsed : undefined} />
+                <p>{short(b.spent)} از {short(b.limit)} تومان خرج شده</p>
+              </>
+            ) : (
+              <>
+                <h3>هنوز سقفی نگذاشته‌ای</h3>
+                <p className="say">روی هر دسته بزن و بگو ماهی چقدر می‌خواهی برایش خرج کنی. لازم نیست برای همه بگذاری.</p>
+              </>
+            )}
+          </div>
+          <ul className="pane rings">
+            {b.rows.map((r, n) => <li key={r.category.id}><RingCell row={r} n={n} onOpen={() => openSheet({ kind: 'category', id: r.category.id, month })} /></li>)}
+          </ul>
+        </div>
+      </div>
       <div className="buttons">
         {canSuggest && <button type="button" className="plain" onClick={() => openSheet({ kind: 'limits', month })}>پیشنهاد از روی خرجِ {monthName(last)}</button>}
         <button type="button" className="plain" onClick={() => openSheet({ kind: 'category', month })}><Icon name="plus" size={19} />دسته‌ی تازه</button>

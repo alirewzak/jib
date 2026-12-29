@@ -199,6 +199,28 @@ export const isUnnamed = (t: Txn): boolean => !t.shared && ((t.kind === 'out' &&
 /** Items that still need a name, oldest first. */
 export const unnamed = (txns: readonly Txn[]): Txn[] => sortNewest(txns.filter(isUnnamed)).reverse();
 
+/** Half a hundred thousand toman, in rial. Many different things cost a multiple of it. */
+const ROUND = 500_000;
+/** So many of the latest have to agree. */
+const LATEST = 3;
+
+/**
+ * What an item without a name probably is: the same amount went the same way before, each time for the same thing. Null when
+ * that is not sure, because a wrong guess costs more than none.
+ */
+export function guessFor(t: Txn, txns: readonly Txn[]): Pick<Txn, 'categoryId' | 'source' | 'note'> | null {
+  if (t.note) return null;
+  const same = sortNewest(txns.filter((o) => o.id !== t.id && o.kind === t.kind && o.amount === t.amount && !o.shared && !isUnnamed(o))).slice(0, LATEST);
+  const [last] = same;
+  if (!last || same.length < (t.amount % ROUND ? 1 : 2) || last.source === 'refund') return null;
+  const agree = (key: 'categoryId' | 'source' | 'note'): boolean => same.every((o) => o[key] === last[key]);
+  if (!agree('categoryId') || !agree('source')) return null;
+  return {
+    ...(last.categoryId ? { categoryId: last.categoryId } : {}), ...(last.source ? { source: last.source } : {}),
+    ...(last.note && agree('note') ? { note: last.note } : {}),
+  };
+}
+
 export interface Frequent { categoryId: string; amount: Rial; accountId: string; note: string | undefined }
 
 const HABIT_DAYS = 60;
