@@ -1,5 +1,6 @@
 import { useRef, useSyncExternalStore } from 'react';
 import type { Day, Month } from '../core/shamsi.ts';
+import { isApple } from './platform.ts';
 
 /** One shared value that components can follow. */
 export function cell<T>(initial: T) {
@@ -28,8 +29,9 @@ export type SheetState =
 
 export const sheet = cell<SheetState | null>(null);
 
-// An open sheet has a place of its own in the history. So going back, a swipe from the edge on a phone,
-// closes the sheet and leaves the page where it was.
+// Where there is a button for going back, an open sheet has a place of its own in the history, so that going back closes
+// the sheet and leaves the page where it was. An iPhone has no such button. There every place in the history only means
+// that a swipe along the edge brings up a picture of an old page, so on an iPhone the app keeps to one place.
 let placed = false;
 /** A step back that was asked for below and has not arrived yet. */
 let stepping = 0;
@@ -38,7 +40,7 @@ const takePlace = (): void => {
   placed = true;
 };
 export function openSheet(next: SheetState): void {
-  if (!placed) takePlace();
+  if (!placed && !isApple) takePlace();
   sheet.set(next);
 }
 export function closeSheet(): void {
@@ -91,15 +93,21 @@ const readRoute = (): Route => {
 
 const route = cell<Route>(readRoute());
 export const useRoute = route.use;
+/** The new page is there with the same tap, not a moment later. */
+function arrive(): void {
+  closeSheet();
+  route.set(readRoute());
+  scrollTo(0, 0);
+}
 export function go(page: Page, query = ''): void {
   const to = `#/${page}${query && `?${query}`}`;
+  if (isApple) {
+    history.replaceState(null, '', to);
+    return arrive();
+  }
   // A link in a sheet leads on from the page below it, not from the sheet.
   if (placed) location.replace(to);
   else location.hash = to;
 }
 
-addEventListener('hashchange', () => {
-  closeSheet();
-  route.set(readRoute());
-  scrollTo(0, 0);
-});
+addEventListener('hashchange', arrive);

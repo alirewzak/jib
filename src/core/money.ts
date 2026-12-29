@@ -17,14 +17,20 @@ export function toman(rial: Rial): string {
   return sign(rial) + fa(whole) + (rest ? `٫${fa(rest)}` : '');
 }
 
+const scaleOf = (toman: number): [size: number, unit: string] =>
+  toman < 1_000 ? [1, ''] : toman < 999_500 ? [1_000, 'هزار'] : toman < 999_500_000 ? [1_000_000, 'میلیون'] : [1_000_000_000, 'میلیارد'];
+
+/** A rounded amount for a label, its number and its unit apart. With `like` in the unit of that amount, so that a number that runs keeps its unit. */
+export function inShort(rial: Rial, like = rial): { number: string; unit: string } {
+  const [size, unit] = scaleOf(Math.abs(like) / 10);
+  const n = Math.abs(rial) / 10 / size;
+  return { number: sign(rial) + decimals(n, size < 1_000_000 || n >= 100 ? 0 : n < 10 ? 2 : 1), unit };
+}
+
 /** Rounded amount in toman for labels: ۲۵۰ هزار، ۲٫۴ میلیون */
 export function short(rial: Rial): string {
-  const t = Math.abs(rial) / 10;
-  if (t < 1_000) return sign(rial) + fa(Math.round(t));
-  if (t < 999_500) return `${sign(rial)}${fa(Math.round(t / 1_000))} هزار`;
-  const [unit, name] = t < 999_500_000 ? [1_000_000, 'میلیون'] : [1_000_000_000, 'میلیارد'];
-  const n = t / unit;
-  return `${sign(rial)}${decimals(n, n < 10 ? 2 : n < 100 ? 1 : 0)} ${name}`;
+  const { number, unit } = inShort(rial);
+  return unit ? `${number} ${unit}` : number;
 }
 
 const ONES = ['', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه', 'ده', 'یازده', 'دوازده', 'سیزده', 'چهارده', 'پانزده', 'شانزده', 'هفده', 'هجده', 'نوزده'];

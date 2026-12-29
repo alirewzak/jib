@@ -66,7 +66,7 @@ function NewAccount() {
     });
   };
   return (
-    <Sheet title="حسابِ تازه" onClose={closeSheet} foot={<button type="button" className="main" onClick={save}>اضافه کن</button>}>
+    <Sheet tall title="حسابِ تازه" onClose={closeSheet} foot={<button type="button" className="main" onClick={save}>اضافه کن</button>}>
       <div className="banks">{BANKS.map((b) => <button type="button" key={b} onClick={() => setName(nextName(b, data.accounts.map((a) => a.name)))}>{b}</button>)}</div>
       <label className="field"><span>اسمِ حساب</span><input value={name} maxLength={30} onChange={(e) => setName(e.target.value)} /></label>
       {asked && !name.trim() && <p className="hint warn">اسمِ حساب را بنویس یا یک بانک را بزن.</p>}
@@ -102,7 +102,7 @@ function OldAccount({ account }: { account: Account }) {
   };
 
   return (
-    <Sheet title={account.name} onClose={closeSheet} foot={
+    <Sheet tall title={account.name} onClose={closeSheet} foot={
       <>
         {!used && <button type="button" className="plain danger" onClick={() => saving(remove)}><Icon name="trash" size={19} />پاک کن</button>}
         <button type="button" className="main" onClick={() => saving(save)}>ذخیره</button>

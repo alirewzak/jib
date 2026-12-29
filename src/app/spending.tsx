@@ -113,7 +113,7 @@ export function Spending() {
   return (
     <div className="page">
       <header className="page-head">
-        <h1>دخل و خرج</h1>
+        <h1>تراکنش‌ها</h1>
         <MonthSwitch month={month} last={monthOf(today)} onChange={(m) => { setMonth(m); setPicked(null); }} />
       </header>
       {!onlyIn && (

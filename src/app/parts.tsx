@@ -1,11 +1,13 @@
-import { type ComponentProps, createContext, type CSSProperties, type PointerEvent, type ReactNode, type Ref, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentProps, createContext, type CSSProperties, type PointerEvent, type ReactNode, type Ref, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { fa } from '../core/digits.ts';
 import { TOO_FAST } from '../core/ledger.ts';
 import { type Account, type Category, SOURCES, type Txn } from '../core/model.ts';
 import { retype, type Rial, toman, words } from '../core/money.ts';
 import { addDays, addMonths, type Day, dayLabel, type Month, monthLabel, monthLen, weekday } from '../core/shamsi.ts';
 import { hueOf } from './hues.ts';
-import { focusOnTheWay } from './keyboard.ts';
+import { makeRoom } from './keyboard.ts';
+import { comeIn, goAway } from './motion.ts';
 import { type IconName, SHAPES } from './shapes.ts';
 import { type Data, useStore } from './store.ts';
 import { openSheet } from './ui.ts';
@@ -18,7 +20,7 @@ export function Icon({ name, size = 22 }: { name: string; size?: number }) {
   );
 }
 
-/** A picture on a coloured patch of cloth. The colour belongs to the picture, so it is the same everywhere. */
+/** A picture on a drop of coloured glass. The colour belongs to the picture, so it is the same everywhere. */
 export const Patch = ({ icon, size = 21 }: { icon: string; size?: number }) => <span className="patch" data-hue={hueOf(icon)}><Icon name={icon} size={size} /></span>;
 
 /** Amounts keep their own direction, so a sign never jumps to the other side. */
@@ -32,80 +34,142 @@ export function Secret({ children }: { children: ReactNode }) {
   return veil ? <span className="veil"><span className="away">پنهان است</span><span aria-hidden="true">●●●●●</span></span> : children;
 }
 
-const Leaving = createContext(false);
-export const useLeaving = (): boolean => useContext(Leaving);
-const LEAVES_FOR = 280;
+interface Stay {
+  leaving: boolean;
+  /** It took the place of another one that was still there, so it does not come from anywhere. */
+  instead: boolean;
+  /** To be called when nothing of it is seen any more. */
+  gone: () => void;
+}
+const Staying = createContext<Stay>({ leaving: false, instead: false, gone: () => {} });
+export const useStay = (): Stay => useContext(Staying);
+/** Longer than anything takes to leave. */
+const LONGEST = 700;
 
-/** Keeps something on the screen for a moment after it was closed, so that it can be seen leaving. */
+/** Keeps something on the screen after it was closed, until it has been seen leaving. */
 export function Linger<T>({ of, children }: { of: T | null; children: (value: T) => ReactNode }) {
   // Each opening is a turn of its own: opened again while still leaving, it starts afresh.
-  const [{ last, shown, turn }, set] = useState({ last: of, shown: of, turn: 0 });
-  if (last !== of) set({ last: of, shown: of ?? shown, turn: of === null ? turn : turn + 1 });
+  const [{ last, shown, turn, instead }, set] = useState({ last: of, shown: of, turn: 0, instead: false });
+  if (last !== of) set({ last: of, shown: of ?? shown, turn: of === null ? turn : turn + 1, instead: of === null ? instead : last !== null });
+  const leaving = of === null && shown !== null;
+  const gone = useCallback(() => set((s) => (s.last === null ? { ...s, shown: null } : s)), []);
   useEffect(() => {
-    if (of !== null || shown === null) return;
-    const timer = setTimeout(() => set((s) => ({ ...s, shown: null })), LEAVES_FOR);
+    if (!leaving) return;
+    const timer = setTimeout(gone, LONGEST);
     return () => clearTimeout(timer);
-  }, [of, shown]);
+  }, [leaving, gone]);
+  const stay = useMemo(() => ({ leaving, instead, gone }), [leaving, instead, gone]);
   const value = of ?? shown;
-  return value === null ? null : <Leaving key={turn} value={of === null}>{children(value)}</Leaving>;
+  return value === null ? null : <Staying key={turn} value={stay}>{children(value)}</Staying>;
 }
 
 const PULLED_FAR = 110;
 const PULLED_FAST = 0.6;
+const inTheMiddle = matchMedia('(min-width: 900px)');
+const atRest = (): string => (inTheMiddle.matches ? 'translateY(0px) scale(1)' : 'translateY(0px)');
+/** Where a sheet comes from and goes to, in pixels, so that it can turn back at any moment. */
+const outside = (dialog: HTMLElement): string => (inTheMiddle.matches ? 'translateY(22px) scale(.96)' : `translateY(${dialog.offsetHeight + 24}px)`);
+const fade = (from: number, to: number): { opacity?: number[] } => (inTheMiddle.matches ? { opacity: [from, to] } : {});
 
-/** A field marked `data-first` is what the sheet was opened for: it gets the focus. */
-export function Sheet({ title, head, onClose, children, foot }: {
-  title: string; head?: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode;
+/** How many sheets are open. Below them the page rests, and the moment one starts to leave it can be used again. */
+let open = 0;
+const pageRests = (by: 1 | -1): void => {
+  open += by;
+  document.getElementById('root')!.inert = open > 0;
+};
+
+/**
+ * A field marked `data-first` is what the sheet was opened for: it gets the focus. `tall` is for sheets that are typed in:
+ * they reach up to the clock and never move, whether a keyboard lies over their lower half or not.
+ */
+export function Sheet({ title, head, onClose, children, foot, tall = false }: {
+  title: string; head?: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; tall?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
   const id = useId();
-  const leaving = useLeaving();
-  // At once, while the tap that opened it still counts: only then does a phone bring up its keyboard.
+  const { leaving, instead, gone } = useStay();
+
+  useLayoutEffect(() => {
+    if (leaving) return;
+    const before = document.activeElement as HTMLElement | null;
+    const dialog = ref.current!;
+    pageRests(1);
+    // At once, while the tap that opened it still counts: only then does a phone bring up its keyboard. And before it moves:
+    // a phone looks where the field is at this moment, and moves the whole page when that is not in sight.
+    (dialog.querySelector<HTMLElement>('[data-first]') ?? dialog.querySelector('h2')!).focus({ preventScroll: true });
+    return () => {
+      pageRests(-1);
+      if (before?.isConnected) before.focus({ preventScroll: true });
+    };
+  }, [leaving]);
+
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    dialog.showModal();
-    const field = dialog.querySelector<HTMLElement>('[data-first]');
-    if (field) focusOnTheWay(field);
-    else dialog.querySelector('h2')!.focus();
-    return () => dialog.close();
+    if (instead) return void comeIn(dialog, { opacity: [0.5, 1] }, 200);
+    comeIn(shade.current!, { opacity: [0, 1] }, 320);
+    // While it is on its way, the caret would stand where the field is going to be.
+    dialog.dataset.coming = '';
+    comeIn(dialog, { transform: [outside(dialog), atRest()], ...fade(0, 1) }, inTheMiddle.matches ? 260 : 440).finished
+      .then(() => delete dialog.dataset.coming, () => {});
   }, []);
-  useEffect(() => { if (leaving) ref.current!.close(); }, [leaving]);
+
+  useLayoutEffect(() => {
+    if (!leaving) return;
+    const dialog = ref.current!;
+    const { m42: at } = new DOMMatrixReadOnly(getComputedStyle(dialog).transform);
+    goAway(shade.current!, { opacity: [1, 0] }, 240);
+    goAway(dialog, { transform: [inTheMiddle.matches ? atRest() : `translateY(${at}px)`, outside(dialog)], ...fade(1, 0) }, inTheMiddle.matches ? 160 : 250).finished.then(gone, () => {});
+  }, [leaving, gone]);
+
+  useEffect(() => {
+    if (leaving) return;
+    const close = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      onClose();
+    };
+    addEventListener('keydown', close);
+    return () => removeEventListener('keydown', close);
+  });
 
   /** Pulling the top edge down closes it, as people are used to on a phone. */
   const pull = (e: PointerEvent<HTMLElement>): void => {
-    if (e.pointerType === 'mouse' || (e.target as HTMLElement).closest('button')) return;
-    const { style } = ref.current!;
+    if (e.pointerType === 'mouse' || leaving || (e.target as HTMLElement).closest('button')) return;
+    const dialog = ref.current!;
     const { currentTarget: edge, clientY: from, timeStamp: begun } = e;
     edge.setPointerCapture(e.pointerId);
-    style.transitionDuration = '0s';
-    const move = (m: globalThis.PointerEvent): void => void (style.translate = `0 ${Math.max(0, m.clientY - from)}px`);
+    let far = 0;
+    const move = (m: globalThis.PointerEvent): void => {
+      far = Math.max(0, m.clientY - from);
+      dialog.style.transform = `translateY(${far}px)`;
+    };
     const end = (u: globalThis.PointerEvent): void => {
       edge.removeEventListener('pointermove', move);
       edge.removeEventListener('pointerup', end);
       edge.removeEventListener('pointercancel', end);
-      style.transitionDuration = '';
-      const far = u.type === 'pointerup' ? u.clientY - from : 0;
-      if (far > PULLED_FAR || (far > 30 && far / (u.timeStamp - begun) > PULLED_FAST)) onClose();
-      else style.translate = '';
+      if (u.type === 'pointerup' && (far > PULLED_FAR || (far > 30 && far / (u.timeStamp - begun) > PULLED_FAST))) return onClose();
+      dialog.style.transform = '';
+      if (far) comeIn(dialog, { transform: [`translateY(${far}px)`, atRest()] }, 320);
     };
     edge.addEventListener('pointermove', move);
     edge.addEventListener('pointerup', end);
     edge.addEventListener('pointercancel', end);
   };
-  return (
-    <dialog ref={ref} className="sheet" aria-labelledby={id}
-      onCancel={(e) => { e.preventDefault(); onClose(); }} onPointerDown={(e) => { if (e.target === ref.current) onClose(); }}>
-      <div className="sheet-in">
+  return createPortal(
+    <>
+      <div ref={shade} className="shade" data-leaving={leaving || undefined} onClick={onClose} />
+      <dialog ref={ref} open className={tall ? 'sheet tall' : 'sheet'} aria-modal="true" aria-labelledby={id} data-leaving={leaving || undefined}
+        onMouseDown={(e) => makeRoom(e.target)} onClick={(e) => makeRoom((e.target as Element).closest('label')?.control)} onFocus={(e) => makeRoom(e.target)}>
         <header className="sheet-head" onPointerDown={pull}>
           <h2 id={id} tabIndex={-1} className={head ? 'away' : ''}>{title}</h2>
           {head}
           <button type="button" className="round" aria-label="بستن" onClick={onClose}><Icon name="x" /></button>
         </header>
-        <div className="sheet-body">{children}</div>
+        <div className="sheet-body"><div className="sheet-in">{children}</div></div>
         {foot && <footer className="sheet-foot">{foot}</footer>}
-      </div>
-    </dialog>
-  );
+      </dialog>
+    </>, document.body);
 }
 
 /** Each digit drops in when it is typed; the ones before it stay where they are. */
@@ -186,13 +250,16 @@ export const MonthSwitch = ({ month, onChange, last }: { month: Month; onChange:
   </div>
 );
 
-/** Share of a whole, as a thread sewn along a line of holes. It never carries the news alone: the words beside it say the same. */
+/**
+ * Share of a whole, as a thread sewn along a line of holes. It never carries the news alone: the words beside it say the same.
+ * The window over the thread and the thread itself move against each other, so the stitches lie still while more of them are seen.
+ */
 export function Thread({ share, over = false, mark, hue }: { share: number; over?: boolean; mark?: number | undefined; hue?: string }) {
   const part = Math.min(1, Math.max(0, share)) * 100;
   return (
-    <span className={over ? 'thread-line over' : 'thread-line'} data-hue={hue} aria-hidden="true" style={{ '--part': `${part}%` } as CSSProperties}>
-      <svg className="sewn"><line x1="100%" y1="50%" x2="0" y2="50%" /></svg>
-      <svg className="needle" viewBox="0 0 30 8" width={30} height={8}><path d="M0 4 22 1.5C27 1 30 2.4 30 4s-3 3-8 2.5z" /><path className="hole" d="M22 4h4" /></svg>
+    <span className={over ? 'thread-line over' : 'thread-line'} data-hue={hue} aria-hidden="true" style={{ '--part': `${part}%`, '--open': `${100 - part}%` } as CSSProperties}>
+      <span className="sewn"><span className="window"><svg className="stitches"><line x1="100%" y1="50%" x2="0" y2="50%" /></svg></span></span>
+      <span className="needle-way"><svg className="needle" viewBox="0 0 30 8" width={30} height={8}><path d="M0 4 22 1.5C27 1 30 2.4 30 4s-3 3-8 2.5z" /><path className="hole" d="M22 4h4" /></svg></span>
       {mark !== undefined && <b className="today-mark" style={{ insetInlineStart: `${mark * 100}%` }}><i>امروز</i></b>}
     </span>
   );
@@ -201,14 +268,8 @@ export function Thread({ share, over = false, mark, hue }: { share: number; over
 /** Spending against the days of the month, as a small spirit level. The bubble stays between the lines while both agree. */
 export const Level = ({ lead }: { lead: number }) => {
   const far = Math.abs(lead);
-  const shift = Math.sign(lead) * (far <= TOO_FAST ? (far / TOO_FAST) * 11 : 14 + Math.min(1, (far - TOO_FAST) / 0.3) * 68);
-  return (
-    <svg className="level" viewBox="0 0 220 52" width={93} height={22} aria-hidden="true">
-      <rect x="2" y="2" width="216" height="48" rx="24" />
-      <ellipse cx="110" cy="25" rx="19" ry="13" style={{ translate: `${-shift}px 0` }} />
-      <path d="M80 3v46M140 3v46" />
-    </svg>
-  );
+  const shift = Math.sign(lead) * (far <= TOO_FAST ? (far / TOO_FAST) * 5 : 6 + Math.min(1, (far - TOO_FAST) / 0.3) * 28);
+  return <span className="level" aria-hidden="true"><i style={{ transform: `translateX(${-shift}px)` }} /></span>;
 };
 
 const byId = <T extends { id: string }>(list: readonly T[], id: string | undefined): T | undefined => list.find((x) => x.id === id);
@@ -256,11 +317,16 @@ export interface Tile { id: string; name: string; icon: string }
 /** One tap answers the question. `wave` lets the pictures call for that tap once. */
 export function Tiles({ items, picked, wave = false, onPick }: { items: readonly Tile[]; picked?: string | undefined; wave?: boolean; onPick: (id: string) => void }) {
   const [tapped, setTapped] = useState<string | null>(null);
+  useEffect(() => {
+    if (tapped === null) return;
+    const timer = setTimeout(() => setTapped(null), 700);
+    return () => clearTimeout(timer);
+  }, [tapped]);
   return (
     <div className="tiles" data-wave={wave || undefined} style={{ '--columns': items.length < 7 ? 3 : items.length < 13 ? 4 : 5 } as CSSProperties}>
       {items.map((t, n) => (
         <button type="button" key={t.id} className="tile" style={{ '--n': n } as CSSProperties} aria-pressed={picked === undefined ? undefined : picked === t.id} data-play={tapped === t.id || undefined}
-          onClick={() => { setTapped(t.id); onPick(t.id); }} onAnimationEnd={(e) => { if (e.target === e.currentTarget) setTapped(null); }}>
+          onClick={() => { setTapped(t.id); onPick(t.id); }}>
           <Patch icon={t.icon} size={23} /><span>{t.name}</span>
         </button>
       ))}

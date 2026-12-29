@@ -15,11 +15,12 @@ import { say } from './ui.ts';
 const DAY = 86_400_000;
 export const SHORTEST_PASS = 6;
 
-export const PassField = ({ label, value, onChange, fresh = false, autoFocus = false }: {
-  label: string; value: string; onChange: (value: string) => void; fresh?: boolean; autoFocus?: boolean;
+/** `first` is for the field a sheet opens with. */
+export const PassField = ({ label, value, onChange, fresh = false, autoFocus = false, first = false }: {
+  label: string; value: string; onChange: (value: string) => void; fresh?: boolean; autoFocus?: boolean; first?: boolean;
 }) => (
   <label className="field"><span>{label}</span>
-    <input type="password" dir="ltr" autoComplete={fresh ? 'new-password' : 'current-password'} value={value} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} />
+    <input type="password" dir="ltr" autoComplete={fresh ? 'new-password' : 'current-password'} value={value} autoFocus={autoFocus} data-first={first || undefined} onChange={(e) => onChange(e.target.value)} />
   </label>
 );
 
@@ -54,10 +55,10 @@ function PassSheet({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Sheet title="عوض کردنِ رمز" onClose={onClose}>
+    <Sheet tall title="عوض کردنِ رمز" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <PassName />
-        <PassField label="رمزِ فعلی" value={from} onChange={setFrom} autoFocus />
+        <PassField label="رمزِ فعلی" value={from} onChange={setFrom} first />
         <PassField label="رمزِ تازه" value={one} onChange={setOne} fresh />
         <PassField label="تکرارِ رمزِ تازه" value={two} onChange={setTwo} fresh />
         {problem && <p className="hint warn" role="alert">{problem}</p>}
@@ -91,7 +92,7 @@ export function FaceSheet({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Sheet title={`باز شدن با ${faceName}`} onClose={onClose}>
+    <Sheet tall title={`باز شدن با ${faceName}`} onClose={onClose}>
       {next ? (
         <>
           <p className="ask">رمز درست بود. حالا خودِ دستگاه از تو می‌خواهد نشانش بدهی.</p>
@@ -100,7 +101,7 @@ export function FaceSheet({ onClose }: { onClose: () => void }) {
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); void check(); }}>
           <PassName />
-          <PassField label="اول رمزِ برنامه را بزن" value={pass} onChange={setPass} autoFocus />
+          <PassField label="اول رمزِ برنامه را بزن" value={pass} onChange={setPass} first />
           <button type="submit" className="main wide">ادامه</button>
         </form>
       )}
@@ -113,14 +114,14 @@ function FilePassSheet({ text, onClose }: { text: string; onClose: () => void })
   const [pass, setPass] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   return (
-    <Sheet title="رمزِ این فایل" onClose={onClose}>
+    <Sheet tall title="رمزِ این فایل" onClose={onClose}>
       <form onSubmit={(e) => {
         e.preventDefault();
         void bringIn(text, pass).then((r) => { onClose(); say(newsOf(r)); }, (x) => setProblem(fileProblem(x)));
       }}>
         <p className="soft">این فایل مالِ یک شروعِ جداست. رمزِ همان دستگاه را بزن. بعد از یکی شدن نگاه کن حسابی دو بار نیامده باشد.</p>
         <PassName />
-        <PassField label="رمزِ فایل" value={pass} onChange={setPass} autoFocus />
+        <PassField label="رمزِ فایل" value={pass} onChange={setPass} first />
         {problem && <p className="hint warn" role="alert">{problem}</p>}
         <button type="submit" className="main wide">باز کن</button>
       </form>
@@ -131,7 +132,7 @@ function FilePassSheet({ text, onClose }: { text: string; onClose: () => void })
 function WipeSheet({ onClose }: { onClose: () => void }) {
   const [typed, setTyped] = useState('');
   return (
-    <Sheet title="پاک کردنِ همه‌چیز" onClose={onClose}>
+    <Sheet tall title="پاک کردنِ همه‌چیز" onClose={onClose}>
       <p className="ask small">هر چه روی همین دستگاه نوشته‌ای پاک می‌شود و برنمی‌گردد. فایل‌های پشتیبان می‌مانند.</p>
       <label className="field"><span>برای مطمئن شدن بنویس: پاک کن</span><input value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
       <button type="button" className="main wide danger" disabled={typed.trim() !== 'پاک کن'} onClick={() => { onClose(); void wipe(); }}>همه را پاک کن</button>

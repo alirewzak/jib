@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { en, fa, plain } from '../src/core/digits.ts';
-import { parseToman, retype, short, toman, words } from '../src/core/money.ts';
+import { inShort, parseToman, retype, short, toman, words } from '../src/core/money.ts';
 
 describe('digits', () => {
   test('writes Persian digits', () => expect(fa('1405-10-07')).toBe('۱۴۰۵-۱۰-۰۷'));
@@ -90,5 +90,22 @@ describe('retype', () => {
   test('an edit that makes it too long to be real is not taken', () => {
     const longest = toman(99_999_999_999_990);
     expect(edit(longest, `${longest}۹|`)).toBe(`${longest}|`);
+  });
+});
+
+describe('a rounded amount in two parts', () => {
+  test('the number and its unit are what the label says', () => {
+    for (const rial of [0, 7_990, 9_994, 2_500_000, 9_994_999, 53_500_000, 833_000_000, 12_345_678_900, -400_000]) {
+      const { number, unit } = inShort(rial);
+      expect([number, unit].filter(Boolean).join(' ')).toBe(short(rial));
+    }
+    expect(inShort(53_500_000)).toEqual({ number: '۵٫۳۵', unit: 'میلیون' });
+    expect(inShort(7_990)).toEqual({ number: '۷۹۹', unit: '' });
+  });
+
+  test('a number that runs keeps the unit of where it is going', () => {
+    expect(inShort(0, 53_500_000)).toEqual({ number: '۰', unit: 'میلیون' });
+    expect(inShort(4_200_000, 53_500_000)).toEqual({ number: '۰٫۴۲', unit: 'میلیون' });
+    expect(inShort(1_200_000, 7_500_000)).toEqual({ number: '۱۲۰', unit: 'هزار' });
   });
 });

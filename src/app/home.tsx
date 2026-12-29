@@ -5,9 +5,9 @@ import { RESALE_ID } from '../core/model.ts';
 import { type Rial, short, toman } from '../core/money.ts';
 import { addMonths, type Day, type Month, monthName, monthOf, shortDay, weekdayName } from '../core/shamsi.ts';
 import { Jib } from './mascot.tsx';
-import { useCount } from './motion.ts';
+import { useRunning } from './motion.ts';
 import { Icon, Level, Money, Patch, Secret, Thread, TxnRow } from './parts.tsx';
-import { Quilt } from './quilt.tsx';
+import { Where } from './where.tsx';
 import { type Data, toggleVeil, useData, useStore } from './store.ts';
 import { go, moved, openSheet } from './ui.ts';
 
@@ -21,24 +21,30 @@ function Purse({ now, full, sorry }: { now: Rial; full: number; sorry: boolean }
   const veil = useStore((s) => s.prefs.veil);
   const [greet] = useState(() => greeting.due);
   useEffect(() => { greeting.due = false; }, []);
-  const shown = useCount(now, greet ? 0 : now);
+  const money = useRef<HTMLElement>(null);
+  useRunning(money, now, greet ? 0 : now, toman);
   const last = moved.use();
   const [first] = useState(last);
   const [seen, setSeen] = useState(last);
   const news = last === seen ? null : last;
   const size = String(Math.abs(now)).length;
+  useEffect(() => {
+    if (!news) return;
+    const timer = setTimeout(() => setSeen(news), 2_200);
+    return () => clearTimeout(timer);
+  }, [news]);
 
   return (
     <div className="purse">
       <Jib mood={veil ? 'shut' : news?.way === 'in' ? 'joy' : sorry ? 'sorry' : 'glad'} full={full} greet={greet && last === first} act={news?.way}>
         <button type="button" className="have" onClick={() => go('accounts')} aria-label={veil ? 'موجودی پنهان است، دیدنِ حساب‌ها' : `الان ${toman(now)} تومان داری، دیدنِ حساب‌ها`}>
-          <strong style={{ fontSize: `${Math.min(2.75, 33 / size)}rem` }}><Secret><Money rial={shown} /></Secret></strong>
+          <strong style={{ fontSize: `${Math.min(2.75, 33 / size)}rem` }}><Secret><bdi dir="ltr" className="num" ref={money}>{toman(now)}</bdi></Secret></strong>
           <span>تومان الان داری</span>
         </button>
       </Jib>
       <button type="button" className="face-tap" aria-label={veil ? 'نشان دادنِ موجودی' : 'پنهان کردنِ موجودی'} aria-pressed={veil} onClick={toggleVeil} />
       {news && (
-        <span key={news.key} className={`fly ${news.way}`} aria-hidden="true" onAnimationEnd={(e) => { if (e.target === e.currentTarget) setSeen(news); }}>
+        <span key={news.key} className={`fly ${news.way}`} aria-hidden="true">
           <span className="coin play"><Patch icon={news.icon} /></span>
           {!veil && <b><bdi dir="ltr">{news.way === 'in' ? '+' : '−'}</bdi>{short(news.amount)}</b>}
         </span>
@@ -69,13 +75,8 @@ function Compare({ data, today }: { data: Data; today: Day }) {
   const c = sameTimeLastMonth(data.txns, today);
   if (!c || !c.then) return null;
   const gap = c.now - c.then;
-  const last = monthName(addMonths(monthOf(today), -1));
-  return (
-    <p className="soft">
-      {Math.abs(gap) < c.then * 0.05 ? `تا امروز تقریباً به اندازه‌ی همین موقعِ ${last} خرج کرده‌ای.`
-        : `تا امروز ${short(Math.abs(gap))} تومان ${gap < 0 ? 'کمتر' : 'بیشتر'} از همین موقعِ ${last} خرج کرده‌ای.`}
-    </p>
-  );
+  const last = `همین موقعِ ${monthName(addMonths(monthOf(today), -1))}`;
+  return <p>{Math.abs(gap) < c.then * 0.05 ? `تقریباً به اندازه‌ی ${last}` : `${short(Math.abs(gap))} تومان ${gap < 0 ? 'کمتر' : 'بیشتر'} از ${last}`}</p>;
 }
 
 function Lasts({ data, budget, now, month }: { data: Data; budget: Budget; now: number; month: Month }) {
@@ -150,8 +151,8 @@ export function Home() {
         <Purse now={pocket.now} full={had > 0 ? Math.min(1, Math.max(0, pocket.now / had)) : 0} sorry={budget.left !== null && budget.left < 0} />
         <div className="sum paper">
           <p><span>{fromStart ? 'موقعِ شروع داشتی' : `اولِ ${monthName(month)} داشتی`}</span><b><Secret>{short(pocket.before)}</Secret></b></p>
-          <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={15} />این ماه آمد</span><b><Secret>{short(pocket.in)}</Secret></b></button>
-          <button type="button" className="went" onClick={() => go('spending')}><span><Icon name="arrow-up" size={15} />این ماه خرج شد</span><b>{short(pocket.out)}</b>{resale > 0 && <small>{short(resale)} برای فروش</small>}</button>
+          <button type="button" className="came" onClick={() => go('spending', 'k=in')}><span><Icon name="arrow-down" size={15} />آمد</span><b><Secret>{short(pocket.in)}</Secret></b></button>
+          <button type="button" className="went" onClick={() => go('spending')}><span><Icon name="arrow-up" size={15} />خرج شد</span><b>{short(pocket.out)}</b>{resale > 0 && <small>{short(resale)} برای فروش</small>}</button>
         </div>
         {broken > 0 && <p className="notice warn"><Icon name="warn" />{fa(broken)} مورد از داده باز نشد. آخرین پشتیبان را از تنظیمات برگردان.</p>}
         {nameless.length > 0 && (
@@ -171,8 +172,10 @@ export function Home() {
         {pocket.out > 0 && (
           <section className="block">
             <header className="block-head"><h2>این ماه کجا خرج شد</h2><button type="button" className="link" onClick={() => go('budget')}>بودجه</button></header>
-            <Quilt budget={budget} nameless={spent.get('') ?? 0} />
-            <Compare data={data} today={today} />
+            <Where budget={budget} nameless={spent.get('') ?? 0} month={month} greet={greet}>
+              <Compare data={data} today={today} />
+              {resale > 0 && <p>جدا از {short(resale)} خرید برای فروش</p>}
+            </Where>
           </section>
         )}
         <section className="block">

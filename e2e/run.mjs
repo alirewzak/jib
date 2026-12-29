@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const PASS = 'made-up-pass';
 const START = '2026-12-28T10:00:00+03:30'; // Monday, 7 Dey 1405
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1';
 
 /** Serves a folder under /jib/, like GitHub Pages does. */
 async function serve(root) {
@@ -41,7 +42,7 @@ class App {
   constructor(page) { this.page = page; }
   button(name, exact = false) { return this.page.getByRole('button', { name, exact }); }
   async tap(name, exact = false) { await this.button(name, exact).first().click(); }
-  get sheet() { return this.page.locator('dialog[open]'); }
+  get sheet() { return this.page.locator('dialog[open]:not([data-leaving])'); }
   async pick(name) { await this.sheet.getByRole('button', { name, exact: true }).click(); }
   /** The number on the pocket runs to its value; what is read out is exact from the start. */
   async pocket() { return number(await this.page.locator('.have').getAttribute('aria-label')); }
@@ -49,8 +50,12 @@ class App {
   async go(hash) { await this.page.evaluate((h) => { location.hash = `/${h}`; }, hash); }
   async toast(part) { await this.page.locator('.toast', { hasText: part }).waitFor(); }
   async text(selector) { return (await this.page.locator(selector).first().innerText()).replace(/\s+/g, ' '); }
-  /** The patchwork leaves out words that have no room, so this reads what it holds and not what is seen. */
-  async patch(name) { return (await this.page.locator('.piece', { hasText: name }).textContent()).replace(/\s+/g, ' '); }
+  /** What the page says about one category under "where it went". */
+  async spentOn(name) {
+    const others = this.page.locator('.others[aria-expanded=false]');
+    if (await others.count()) await others.click();
+    return this.text(`.share:has-text("${name}")`);
+  }
 
   /** Goes to whatever has the focus, the way it is with the keyboard of a phone. */
   async type(text) { for (const k of String(text)) await this.page.keyboard.press(k); }
@@ -165,7 +170,7 @@ const scenarios = {
     await app.pick('برگشتِ پولِ خرید');
     await app.pick('لباس');
     await app.sheet.waitFor({ state: 'detached' });
-    assert.match(await app.patch('لباس'), /۲۵۰ هزار/);
+    assert.match(await app.spentOn('لباس'), /۲۵۰ هزار/);
 
     // Unnamed items wait until they are asked about.
     await app.add(120_000, 'بعداً می‌گویم');
@@ -265,13 +270,112 @@ const scenarios = {
     await page.locator('dialog').waitFor({ state: 'detached' });
     await page.waitForTimeout(200);
     await page.locator('.only').waitFor({ timeout: 2_000 });
+
+    // On an iPhone a swipe along the edge must find nothing old to bring back.
+    const iphone = await open({ userAgent: IPHONE });
+    await iphone.tap('اول یک نمونه ببینم');
+    await iphone.page.locator('.purse').waitFor();
+    const before = await iphone.page.evaluate(() => history.length);
+    for (const tab of ['budget', 'accounts', 'spending', 'home']) await iphone.page.locator(`.tab-${tab}`).click();
+    await iphone.page.locator('.nav .add').click();
+    await iphone.sheet.waitFor();
+    await iphone.page.keyboard.press('Escape');
+    await iphone.page.locator('dialog').waitFor({ state: 'detached' });
+    await iphone.page.locator('.share').first().click();
+    await iphone.page.locator('.only').waitFor();
+    assert.equal(await iphone.page.evaluate(() => history.length), before, 'the way through the app is kept in the history');
+
+    // The page answers again as soon as a sheet begins to leave, and not only when it is gone.
+    await iphone.page.locator('.nav .add').click();
+    await iphone.sheet.waitFor();
+    await iphone.page.keyboard.press('Escape');
+    await iphone.page.locator('.tab-budget').click({ timeout: 200 });
+    await iphone.page.locator('.purselets').waitFor();
   },
 
-  /** The app draws no keys of its own: the keyboard of the phone comes with the sheet, and the sheet stands on it. */
+  /** A finger that lands near the edge of a button, and rests as long as a thumb does, is answered. */
+  async taps({ open }) {
+    const press = async (where, selector, sheet = false) => {
+      const app = await open();
+      const { page } = app;
+      await app.tap('اول یک نمونه ببینم');
+      await page.locator('.purse').waitFor();
+      for (let i = 0; i < 6; i++) {
+        for (const edge of [0, 1]) {
+          await app.go(where);
+          if (sheet && !(await app.sheet.count())) await page.locator('.nav .add').click();
+          await page.waitForTimeout(500);
+          const el = page.locator(selector).nth(i);
+          if (!(await el.count()) || !(await el.isVisible())) continue;
+          await el.scrollIntoViewIfNeeded();
+          const spot = await el.evaluate((e, edge) => {
+            const b = e.getBoundingClientRect();
+            const x = b.left + b.width / 2;
+            const ys = Array.from({ length: Math.floor(b.height) }, (_, n) => b.top + n + 0.5).filter((y) => document.elementFromPoint(x, y)?.closest('button') === e);
+            window.answered = 0;
+            e.addEventListener('click', () => { window.answered++; }, { once: true, capture: true });
+            return ys.length > 3 ? { x, y: edge ? ys.at(-2) : ys[1] } : null;
+          }, edge);
+          if (!spot) continue;
+          await page.mouse.move(spot.x, spot.y);
+          await page.mouse.down();
+          await page.waitForTimeout(120);
+          await page.mouse.up();
+          assert.equal(await page.evaluate(() => window.answered), 1, `${selector} number ${i + 1} does not answer near its ${edge ? 'lower' : 'upper'} edge`);
+          await page.keyboard.press('Escape');
+          await page.locator('dialog').waitFor({ state: 'detached' });
+        }
+      }
+    };
+    await Promise.all([
+      press('home', '.nav button'), press('home', '.share, .others, .notice, .link'), press('budget', '.purselet, .plain'),
+      press('accounts', '.card, .plain'), press('home', '.sheet .tile, .sheet .chip', true), press('home', '.sheet .often button, .sheet .round', true),
+    ]);
+  },
+
+  /** An iPhone moves things smoothly only when nothing but place, size and opacity changes, and on a simple curve. */
+  async smooth({ open }) {
+    const app = await open({ prepare: (page) => page.addInitScript(() => {
+      const LIGHT = new Set(['transform', 'translate', 'rotate', 'scale', 'opacity', 'offset', 'easing', 'composite', 'computedOffset', 'color', 'backgroundColor']);
+      const SMALL = '.icon, input, select'; // so small that painting them costs nothing
+      window.heavy = new Set();
+      const look = () => {
+        for (const a of document.getAnimations()) {
+          const el = a.effect?.target;
+          if (a.playState !== 'running' || !el || el.closest(SMALL)) continue;
+          const frames = a.effect.getKeyframes();
+          const wrong = [...new Set(frames.flatMap((k) => Object.keys(k)))].filter((k) => !LIGHT.has(k));
+          if ([a.effect.getTiming().easing, ...frames.map((k) => k.easing)].some((e) => /^(linear|steps)\(/.test(e))) wrong.push('a curve of many points');
+          if (el.ownerSVGElement) wrong.push('inside a picture');
+          if (wrong.length) window.heavy.add(`${a.animationName ?? a.transitionProperty ?? 'script'} on ${el.className?.baseVal ?? el.className}: ${wrong.join(', ')}`);
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    }) });
+    const { page } = app;
+    await app.tap('اول یک نمونه ببینم');
+    await page.waitForTimeout(1_600);
+    for (const [amount, what, kind] of [[250_000, 'دوستان', undefined], [900_000, 'هدیه', 'پول آمد'], [70_000, 'بعداً می‌گویم', undefined]]) {
+      await app.add(amount, what, kind);
+      await page.waitForTimeout(500);
+    }
+    await app.tap('اسم بگذار');
+    await app.pick('دوستان');
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Escape');
+    for (const tab of ['spending', 'budget', 'accounts', 'home']) {
+      await page.locator(`.tab-${tab}`).click();
+      await page.waitForTimeout(400);
+    }
+    assert.deepEqual(await page.evaluate(() => [...window.heavy]), []);
+  },
+
+  /** The app draws no keys of its own: the keyboard of the phone comes with the sheet, and nothing jumps when it does. */
   async keyboard({ open }) {
-    const [height, keys, gap] = [844, 336, 7];
+    const [height, keys] = [844, 336];
     const app = await open({ prepare: (page) => page.addInitScript((high) => {
-      // As on an iPhone: the page stays as tall as it is, and a moment later only the part that is seen gets smaller.
+      // As on an iPhone: the page stays as tall as it is, and only later the part that is seen is said to be smaller.
       const view = Object.assign(new EventTarget(), { offsetTop: 0, offsetLeft: 0, scale: 1, up: false, comes: true });
       Object.defineProperty(view, 'height', { get: () => document.documentElement.clientHeight - (view.up ? high : 0) });
       Object.defineProperty(window, 'visualViewport', { value: view });
@@ -280,50 +384,109 @@ const scenarios = {
         if (up === view.up) return;
         view.up = up;
         view.dispatchEvent(new Event('resize'));
-      }, 250);
+      }, 350);
       addEventListener('focusin', follow, true);
       addEventListener('focusout', follow, true);
     }, keys) });
     const { page } = app;
     await app.start();
-    const standsOn = (edge) => page.waitForFunction((want) => Math.abs(document.querySelector('dialog[open]').getBoundingClientRect().bottom - want) < 1, edge);
+    const edge = height - keys;
     const typing = () => page.evaluate(() => document.activeElement.inputMode === 'numeric');
-    const covered = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--covered'));
+    const room = () => app.sheet.evaluate((d) => d.style.getPropertyValue('--keyboard'));
+    const atRest = () => app.sheet.evaluate((d) => Promise.all(d.getAnimations().map((a) => a.finished)).then(() => {}));
+    /** Every place the sheet has been in, from now until told. */
+    const watch = async () => {
+      await app.sheet.evaluate((d) => {
+        window.seen = new Set();
+        const look = () => { const b = d.getBoundingClientRect(); window.seen.add(`${Math.round(b.top)} to ${Math.round(b.bottom)}`); if (d.isConnected) window.looking = requestAnimationFrame(look); };
+        look();
+      });
+      return () => page.evaluate(() => { cancelAnimationFrame(window.looking); return [...window.seen]; });
+    };
     const add = page.locator('.nav .add');
 
+    const scrolled = await page.evaluate(() => { scrollTo(0, 60); return scrollY; });
     await add.click();
     assert.ok(await typing(), 'the keyboard does not come by itself');
-    await standsOn(height - keys - gap);
-    assert.ok((await app.sheet.boundingBox()).y >= 40, 'the sheet goes under the clock');
-    for (const tile of await app.sheet.locator('.tile').all()) {
-      await tile.scrollIntoViewIfNeeded();
+    assert.equal(await room(), `${keys}px`, 'no room is made before the keyboard is up');
+    await atRest();
+    const places = await watch();
+    await page.waitForTimeout(600);
+    assert.equal((await places()).length, 1, 'the sheet moves when the keyboard comes');
+    assert.equal(await page.evaluate(() => scrollY), scrolled, 'the page behind has moved');
+    const top = (await app.sheet.boundingBox()).y;
+    assert.ok(top >= 40, 'the sheet goes under the clock');
+    for (const [i, tile] of (await app.sheet.locator('.tile').all()).entries()) {
+      if (i > 9) await tile.scrollIntoViewIfNeeded();
       const box = await tile.boundingBox();
-      assert.ok(box.y + box.height <= height - keys, 'a picture stays behind the keyboard');
-    }
-    // The phone may move the page up by itself. The sheet stays between the clock and the keyboard.
-    for (const moved of [keys, 120, 0]) {
-      await page.evaluate((by) => { visualViewport.offsetTop = by; visualViewport.dispatchEvent(new Event('scroll')); }, moved);
-      await standsOn(height - keys - gap + moved);
-      assert.ok((await app.sheet.boundingBox()).y - moved >= 40, 'the top of the sheet goes out of sight');
+      if (i > 9) assert.ok(box.y >= top, 'a picture is out of sight');
+      else assert.ok(box.y + box.height <= edge, 'the first two rows are not in sight above the keyboard');
     }
     await app.pick('پول آمد');
     await app.type('2');
     await app.pick('یعنی ۲ هزار؟');
     await app.sheet.getByText('دو هزار تومان').waitFor();
     assert.ok(await typing(), 'the keyboard goes away while the amount is being typed');
-    await app.sheet.getByRole('button', { name: /^زمان/ }).click(); // needs no keyboard
-    await standsOn(height - gap);
-    await page.keyboard.press('Escape');
 
-    // From the second time on there is room before the keyboard is up. When none comes, the sheet goes down again.
-    await page.reload();
-    await app.unlock();
-    await page.locator('.purse').waitFor();
+    // What has to be pressed at the end stands on the keyboard, and goes down with it.
+    await app.pick('جابه‌جا کردم');
+    const end = app.sheet.locator('.sheet-foot .main');
+    const endsAt = async (want) => page.waitForFunction(([y]) => { const b = document.querySelector('.sheet-foot .main').getBoundingClientRect(); return b.bottom <= y && b.bottom > y - 40; }, [want]);
+    await endsAt(edge);
+    await app.sheet.getByRole('button', { name: /^زمان/ }).click(); // needs no keyboard
+    await endsAt(height);
+    assert.equal(await room(), '0px');
+    await end.waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({ state: 'detached' });
+
+    // A field far down in a sheet is above the keyboard the moment it is touched, before the phone says anything.
+    await app.go('budget');
+    await page.locator('.purselet').first().click();
+    await app.sheet.locator('.change-icon').click();
+    await atRest();
+    const name = app.sheet.locator('.field input').last();
+    await name.evaluate((el) => el.closest('.sheet-in').prepend(Object.assign(document.createElement('div'), { style: 'height: 420px' })));
+    const at = await name.evaluate((el) => { el.focus({ preventScroll: true }); return el.getBoundingClientRect().bottom; });
+    assert.ok(at < edge && at > top, `the field is at ${Math.round(at)}, the keyboard at ${edge}`);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 2; i++) await new Promise((next) => requestAnimationFrame(next));
+      await Promise.all(document.querySelector('.sheet-in').getAnimations().map((a) => a.finished));
+    });
+    assert.equal(Math.round(await name.evaluate((el) => el.getBoundingClientRect().bottom)), Math.round(at), 'the field does not come to rest where it was promised');
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({ state: 'detached' });
+
+    // Touched by a thumb it is there even earlier: a phone looks where a field is before it says that the field has the
+    // focus, and when it is low, the phone moves the whole page.
+    await page.evaluate(() => addEventListener('focus', (e) => { if (e.target.matches?.('input')) window.atFocus = Math.round(e.target.getBoundingClientRect().bottom); }, true));
+    for (const part of ['input', 'span']) {
+      await page.locator('.purselet').first().click();
+      await atRest();
+      await name.evaluate((el) => {
+        document.activeElement.blur();
+        const high = 640 - el.getBoundingClientRect().bottom;
+        el.closest('.sheet-in').prepend(Object.assign(document.createElement('div'), { style: `height: ${high}px` }));
+        document.querySelector('.sheet-body').scrollTop = 0;
+      });
+      await page.waitForFunction(() => ['', '0px'].includes(document.querySelector('dialog[open]').style.getPropertyValue('--keyboard')));
+      const low = await app.sheet.locator('.field').last().locator(part).first().boundingBox();
+      assert.ok(low.y + low.height > edge, 'the field of this test is not low enough');
+      await page.touchscreen.tap(low.x + low.width - 12, low.y + low.height / 2);
+      const looked = await page.waitForFunction(() => window.atFocus).then((h) => h.jsonValue());
+      assert.ok(looked < edge && looked > top, `the phone sees the field at ${looked} when its ${part} is touched, and the keyboard comes up to ${edge}`);
+      await page.evaluate(() => { window.atFocus = 0; });
+      await page.keyboard.press('Escape');
+      await page.locator('dialog').waitFor({ state: 'detached' });
+    }
+
+    // When no keyboard comes, the room for it goes again, and the sheet still does not move.
     await page.evaluate(() => { visualViewport.comes = false; });
     await add.click();
-    assert.equal(await covered(), `${keys}px`);
-    await standsOn(height - gap);
-    assert.equal(await covered(), '0px');
+    await atRest();
+    const still = await watch();
+    await page.waitForFunction(() => document.querySelector('dialog[open]').style.getPropertyValue('--keyboard') === '0px');
+    assert.equal((await still()).length, 1);
 
     // On the laptop: an edit in the middle, and on with the Enter key.
     const laptop = await open({ width: 1366, height: 768 });
@@ -384,7 +547,7 @@ const scenarios = {
         await app.add(amount, what, kind);
         if (reducedMotion === 'no-preference') await page.locator(`.fly.${way}`).waitFor({ state: 'attached' });
         await fly.waitFor({ state: 'detached', timeout: 4_000 });
-        const again = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.animationName).filter((n) => ['land', 'sew', 'peek', 'wake'].includes(n)));
+        const again = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.animationName).filter((n) => ['land', 'peek', 'wake'].includes(n)));
         assert.deepEqual(again, [], 'the pocket greets again after each item');
         await page.waitForTimeout(100);
         assert.equal(await shown(), left);
@@ -435,7 +598,7 @@ const scenarios = {
     await app.pick('سلامت');
     await app.sheet.waitFor({ state: 'detached' });
     assert.equal(await app.pocket(), 30_000_000);
-    assert.match(await app.patch('سلامت'), /۲۵۰ هزار/);
+    assert.match(await app.spentOn('سلامت'), /۲۵۰ هزار/);
 
     // The first day itself: bought before the balance was typed in. That is asked only where the time is chosen.
     await page.locator('.nav .add').click();
@@ -447,7 +610,7 @@ const scenarios = {
     await app.pick('سلامت');
     await app.sheet.waitFor({ state: 'detached' });
     assert.equal(await app.pocket(), 30_000_000);
-    assert.match(await app.patch('سلامت'), /۳۴۰ هزار/);
+    assert.match(await app.spentOn('سلامت'), /۳۴۰ هزار/);
   },
 
   async backup({ open }) {
@@ -681,8 +844,7 @@ const scenarios = {
   },
 
   async install({ open, site }) {
-    const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1';
-    const app = await open({ userAgent: iphone });
+    const app = await open({ userAgent: IPHONE });
     await app.page.getByText('Add to Home Screen').waitFor();
     assert.equal(await app.button('شروع کن').count(), 0, 'data could be typed into Safari and be lost there');
     await app.tap('اول یک نمونه ببینم');
@@ -696,6 +858,58 @@ const scenarios = {
   },
 
   /** Every page at every size: nothing sticks out, text is readable, targets are big enough for a finger. */
+  /** Where the money went: the biggest by name, the others behind one touch, and a sum that runs up when it is first seen. */
+  async where({ open }) {
+    const app = await open();
+    const { page } = app;
+    await app.tap('اول یک نمونه ببینم');
+    const card = page.locator('.glow');
+    const sum = card.locator('.glow-sum p').first();
+    const full = await sum.getAttribute('aria-label');
+    assert.equal(await card.getAttribute('data-waiting'), 'true', 'the card does not wait until it is seen');
+    assert.match(await sum.innerText(), /^۰/);
+    await card.locator('.pane').scrollIntoViewIfNeeded();
+    await page.waitForFunction((text) => document.querySelector('.glow-sum p').innerText.replace(/\s+/g, ' ') === text, full);
+    assert.equal(await card.getAttribute('data-waiting'), null);
+
+    assert.equal(await card.locator('.share').count(), 4);
+    const names = async () => (await card.locator('.share-name > span').allInnerTexts()).map((t) => t.trim());
+    const first = await names();
+    await card.locator('.others').click();
+    const everyone = await names();
+    assert.deepEqual(everyone.slice(0, 4), first, 'the first ones change their place');
+    assert.ok(everyone.length > 5 && new Set(everyone).size === everyone.length, `the names are ${everyone}`);
+    // Every one of them is a category of the budget, or what has no name yet.
+    await app.go('budget');
+    const pockets = await page.locator('.purselets').innerText();
+    assert.deepEqual(everyone.filter((n) => n !== 'بی‌اسم' && !pockets.includes(n)), []);
+
+    // Coming back it stands there at once, without the show, and folded again.
+    await app.go('home');
+    assert.equal(await card.getAttribute('data-waiting'), null);
+    assert.equal((await sum.innerText()).replace(/\s+/g, ' '), full);
+    assert.equal(await card.locator('.others').getAttribute('aria-expanded'), 'false');
+    await card.locator('.share', { hasText: 'بی‌اسم' }).click();
+    await app.sheet.waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({ state: 'detached' });
+    await card.locator('.share').first().click();
+    await page.waitForFunction(() => location.hash.startsWith('#/spending?c='));
+
+    // The pane lies inside the card, with the same room below it as beside it.
+    await Promise.all([360, 390, 768, 1366].map(async (width) => {
+      const other = await open({ width });
+      await other.tap('اول یک نمونه ببینم');
+      await other.page.locator('.glow').waitFor();
+      const room = await other.page.evaluate(() => {
+        const [card, pane] = ['.glow', '.pane'].map((c) => document.querySelector(c).getBoundingClientRect());
+        return [pane.left - card.left, card.right - pane.right, card.bottom - pane.bottom, pane.top - card.top].map(Math.round);
+      });
+      assert.equal(room[0], room[2], `at ${width} the pane has ${room} around it`);
+      assert.ok(Math.min(...room) >= 8, `at ${width} the pane has ${room} around it`);
+    }));
+  },
+
   async looks({ open }) {
     const pages = ['home', 'spending', 'spending?k=in', 'budget', 'accounts', 'settings'];
     await Promise.all([[360, 740], [390, 844], [768, 1024], [900, 700], [1440, 900]].map(async ([width, height]) => {
@@ -713,6 +927,17 @@ const scenarios = {
         await app.go(p);
         await page.waitForTimeout(80);
         await check(p);
+        // The name of the open tab does not touch the edge of the drop it lies on, and the drop lies exactly under its tab.
+        if (width > 700 || p === 'settings') continue;
+        const [room, off] = await page.evaluate(async () => {
+          const drop = document.querySelector('.nav > .here');
+          await Promise.all(drop.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
+          const tab = document.querySelector('.tab[aria-current]');
+          const [d, t, name] = [drop, tab, tab.lastElementChild].map((e) => e.getBoundingClientRect());
+          return [Math.min(name.left - d.left, d.right - name.right), Math.abs(d.left - t.left) + Math.abs(d.right - t.right)];
+        });
+        assert.ok(room >= 13, `${p} at ${width}: the name has ${room.toFixed(1)}px beside it`);
+        assert.ok(off < 1, `${p} at ${width}: the drop lies ${off}px beside its tab`);
       }
       await app.go('home');
       await page.locator('.nav .add').click();
@@ -756,11 +981,16 @@ function audit() {
     if (el.closest('.belly, .wallet-front')) return { r: 47, g: 102, b: 174 };
     const layers = [];
     for (let e = el; e; e = e.parentElement) {
-      // On a patterned patch the darker threads count.
-      const c = parse(e.matches('.piece') ? `color-mix(in oklab, ${getComputedStyle(e).getPropertyValue('--c')} 31%, #fff)` : getComputedStyle(e).backgroundColor);
+      // On the card with the lights every word has to be easy to read over the darkest of them.
+      if (e.matches('.glow')) {
+        const lights = [...e.querySelectorAll('.lights i')].map((i) => parse(getComputedStyle(i).getPropertyValue('--v')));
+        layers.push(lights.sort((x, y) => light(x) - light(y))[0]);
+        break;
+      }
+      const c = parse(getComputedStyle(e).backgroundColor);
       layers.push(c);
-      // The drop of glass under the current tab, where it is clearest.
-      if (e.matches('.nav a[aria-current]')) layers.push({ r: 255, g: 255, b: 255, a: 0.5 });
+      // The drop of coloured glass under the open tab, where it is clearest.
+      if (e.matches('.tab[aria-current]')) layers.push(parse(`color-mix(in oklab, ${getComputedStyle(e).getPropertyValue('--v')} 24%, transparent)`), { r: 255, g: 255, b: 255, a: 0.62 });
       if (c.a === 1) break;
       // Glass lies over whatever is below it; the pocket is the darkest thing there.
       if (e.matches('.nav, dialog, .toast')) { layers.push({ r: 47, g: 102, b: 174, a: 1 }); break; }
@@ -786,8 +1016,7 @@ function audit() {
   for (const el of scope.querySelectorAll('button, a[href], input, select, summary')) {
     if (!visible(el) || el.closest('.away')) continue;
     const box = (el.closest('label') ?? el).getBoundingClientRect();
-    // On the patchwork a small share is a small patch; the same page is one tap away in the budget.
-    if ((box.height < 39.5 || box.width < 39.5) && !el.matches('.piece')) found.push(`small target ${Math.round(box.width)}x${Math.round(box.height)}: ${(el.getAttribute('aria-label') ?? el.textContent).trim().slice(0, 30)}`);
+    if (box.height < 39.5 || box.width < 39.5) found.push(`small target ${Math.round(box.width)}x${Math.round(box.height)}: ${(el.getAttribute('aria-label') ?? el.textContent).trim().slice(0, 30)}`);
     if (!(el.getAttribute('aria-label') ?? el.closest('label')?.textContent ?? el.textContent).trim()) found.push(`no name: ${el.outerHTML.slice(0, 80)}`);
   }
   return [...new Set(found)];

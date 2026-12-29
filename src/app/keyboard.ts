@@ -1,51 +1,64 @@
+import { comeIn } from './motion.ts';
 import { getState, setPrefs } from './store.ts';
 
 /*
-  A phone lays its keyboard over the page and tells only the visual viewport. From there the styles learn how much of the
-  page is covered, so that an open sheet stands on the keyboard and not behind it.
+  A phone lays its keyboard over the page and tells it only when the keyboard is already up. A sheet that then moves out of
+  its way is seen to jump. So a sheet that is typed in lies high from the start and never moves; the keyboard only makes its
+  lower part longer to scroll, and lifts the buttons at its end.
 */
 const root = document.documentElement;
 const view = window.visualViewport;
+const isTouch = matchMedia('(pointer: coarse)').matches;
 /** Less than this is a bar of the browser, not a keyboard. */
 const LEAST = 120;
 /** A keyboard that is not up after this time does not come. */
 const COMES_IN = 900;
+/** The number keyboard of an iPhone. After the first time the real height is known. */
+const USUAL = 336;
+const TYPED = 'input:not([type=checkbox], [type=radio], [type=time], [type=file]), textarea';
 
-/** `height` is taken from what is seen. When the phone has also moved the page up by `moved`, less of it is covered. */
-function put(height: number, moved = 0): void {
-  root.style.setProperty('--keyboard', `${height}px`);
-  root.style.setProperty('--covered', `${Math.max(0, height - moved)}px`);
-  root.toggleAttribute('data-keyboard', height > 0);
+const sheetNow = (): HTMLElement | null => document.querySelector<HTMLElement>('dialog[open]:not([data-leaving])');
+const typing = (): HTMLElement | null => (document.activeElement?.matches(TYPED) ? (document.activeElement as HTMLElement) : null);
+
+function put(height: number): void {
+  sheetNow()?.style.setProperty('--keyboard', `${height}px`);
 }
 
 function measure(): void {
   if (!view) return;
   const gone = Math.round(root.clientHeight - view.height);
   const up = gone > LEAST && view.scale < 1.02;
-  put(up ? gone : 0, Math.round(view.offsetTop));
+  put(up ? gone : 0);
   const { phase, prefs } = getState();
-  if (up && phase === 'open' && gone !== prefs.keyboard && (document.activeElement as HTMLElement | null)?.inputMode === 'numeric') {
+  if (up && phase === 'open' && gone !== prefs.keyboard && typing()?.inputMode === 'numeric') {
     setPrefs({ keyboard: gone }).catch(() => { /* only a comfort */ });
   }
 }
 
 let waiting = 0;
 /**
- * Gives a field in a sheet that is just coming in the focus. There is room for the keyboard before it is up, as much as it
- * took the last time, so the sheet goes straight to its place.
+ * Makes room for the keyboard, so that the field is never under it and the phone has no reason to move the page. A phone
+ * looks where the field is before it says that the field has the focus, so this is done with the touch that gives it the focus.
  */
-export function focusOnTheWay(field: HTMLElement): void {
-  const { keyboard } = getState().prefs;
-  if (keyboard && navigator.userActivation?.isActive) {
-    put(keyboard);
-    clearTimeout(waiting);
-    waiting = window.setTimeout(measure, COMES_IN);
-  }
-  // Safari moves the page to where the field is at this moment, still below the edge. One above the page it leaves alone.
-  field.style.transform = 'translateY(-2000px)';
-  field.focus({ preventScroll: true });
-  requestAnimationFrame(() => { field.style.transform = ''; });
+export function makeRoom(field: EventTarget | null | undefined): void {
+  if (!isTouch || !(field instanceof HTMLElement) || !field.matches(TYPED)) return;
+  const height = getState().prefs.keyboard || USUAL;
+  put(height);
+  clearTimeout(waiting);
+  waiting = window.setTimeout(measure, COMES_IN);
+
+  const body = field.closest<HTMLElement>('.sheet-body');
+  if (!body) return;
+  const edge = root.clientHeight - height;
+  const { bottom } = field.getBoundingClientRect();
+  if (bottom < edge - 90) return;
+  const was = body.scrollTop;
+  body.scrollTop += bottom - (edge - 130);
+  const moved = body.scrollTop - was;
+  // It is there at once, for the phone to see. Before anything of that is drawn, it starts to glide there from where it was.
+  requestAnimationFrame(() => {
+    if (moved && body.firstElementChild) comeIn(body.firstElementChild, { transform: [`translateY(${moved}px)`, 'none'] }, 320);
+  });
 }
 
 view?.addEventListener('resize', measure);
-view?.addEventListener('scroll', measure);

@@ -135,7 +135,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   );
 
   return (
-    <Sheet title={old ? 'ویرایش' : 'چی شد؟'} onClose={closeSheet} head={
+    <Sheet tall title={old ? 'ویرایش' : 'چی شد؟'} onClose={closeSheet} head={
       <Kinds label="نوع" value={kind} onPick={(k) => { setKind(k); setPanel('none'); }} of={KINDS.filter(([k]) => k !== 'move' || active.length > 1 || old?.kind === 'move')} />
     } foot={(old || kind === 'move') && (
       <>

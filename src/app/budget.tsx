@@ -88,7 +88,7 @@ export function CategorySheet({ id, month }: { id?: string | undefined; month: M
   };
 
   return (
-    <Sheet title={old?.name ?? 'دسته‌ی تازه'} onClose={closeSheet} foot={
+    <Sheet tall title={old?.name ?? 'دسته‌ی تازه'} onClose={closeSheet} foot={
       <>
         {old && <button type="button" className="plain" onClick={() => go('spending', `c=${old.id}&m=${month}`)}>خرج‌هایش</button>}
         <button type="button" className="main" onClick={save}>ذخیره</button>
@@ -133,7 +133,7 @@ export function LimitsSheet({ month }: { month: Month }) {
     say('سقف‌ها گذاشته شد');
   };
   return (
-    <Sheet title={`سقفِ ${monthName(month)}`} onClose={closeSheet} foot={
+    <Sheet tall title={`سقفِ ${monthName(month)}`} onClose={closeSheet} foot={
       <><span className="foot-sum">جمع: {short(total)} تومان</span><button type="button" className="main" onClick={() => saving(write)}>همین‌ها خوب است</button></>
     }>
       <p className="soft">از روی خرجِ {monthName(last)}، کمی رو به بالا گرد شده. جای خالی یعنی بدونِ سقف.</p>
