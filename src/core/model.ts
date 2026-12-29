@@ -49,6 +49,8 @@ export interface Txn extends Base {
   fee?: Rial;
   day: Day;
   time: string;
+  /** When a move arrived, as `YYYY-MM-DD HH:mm`, as told by the message of that side. Without it, in the same minute in which it left. */
+  toAt?: string;
   /** What it was spent on. An `out` without a category is still unnamed. */
   categoryId?: string;
   /** Where it came from. An `in` without a source is still unnamed. */

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { type Account, type Feed, MISC_ID, type Txn } from '../src/core/model.ts';
 import { addDays } from '../src/core/shamsi.ts';
-import { entriesOf, type Found, keyOf, learn, read, type Reading, sortOut, split, toldOf, wordBefore } from '../src/core/sms.ts';
+import { cameFrom, entriesOf, type Found, keyOf, learn, read, type Reading, sortOut, split, toldOf, wordBefore } from '../src/core/sms.ts';
 
 // Every bank, name and number here is made up.
 const TODAY = '1405-10-08';
@@ -704,7 +704,7 @@ describe('what is written down', () => {
     const own = txn({ kind: 'move', toId: 'two', amount: 5_000_000, fee: 10_000 });
     const both = [got('a', one, 'out', 5_010_000), got('b', two, 'in', 5_000_000)];
     expect(entriesOf(both, [own], at)).toEqual({ add: [], change: [[own, { sms: ['a', 'b'], day: '1405-10-05', time: '12:00' }]] });
-    expect(entriesOf([got('b', two, 'in', 5_000_000, '1405-10-05', '11:59'), both[0]!], [own], at)).toEqual({ add: [], change: [[own, { sms: ['a', 'b'], day: '1405-10-05', time: '12:00' }]] });
+    expect(entriesOf([got('b', two, 'in', 5_000_000, '1405-10-05', '11:59'), both[0]!], [own], at)).toEqual({ add: [], change: [[own, { sms: ['a', 'b'], day: '1405-10-05', time: '12:00', toAt: '1405-10-05 11:59' }]] });
     // The other side may come with a later file.
     expect(entriesOf([both[1]!], [{ ...own, sms: ['a'] }], at)).toMatchObject({ add: [], change: [[{}, { sms: ['a', 'b'] }]] });
     expect(entriesOf([both[1]!], [{ ...own, sms: ['a', 'x'] }], at).add).toHaveLength(1);
@@ -716,8 +716,24 @@ describe('what is written down', () => {
 
   test('money that leaves one own account and arrives in another is one move', () => {
     const { add, change } = entriesOf([got('in', two, 'in', 5_000_000, '1405-10-05', '12:03'), got('out', one, 'out', 5_000_000)], [], at);
-    expect(add).toEqual([{ id: 'sms-out', kind: 'move', accountId: 'one', toId: 'two', amount: 5_000_000, day: '1405-10-05', time: '12:00', sms: ['out', 'in'] }]);
+    expect(add).toEqual([{ id: 'sms-out', kind: 'move', accountId: 'one', toId: 'two', amount: 5_000_000, day: '1405-10-05', time: '12:00', toAt: '1405-10-05 12:03', sms: ['out', 'in'] }]);
     expect(change).toEqual([]);
+  });
+  test('a move remembers when the money arrived, as long as that was another minute', () => {
+    const [out, into] = [got('a', one, 'out', 5_000_000), got('b', two, 'in', 5_000_000, '1405-10-05', '12:04')];
+    const patch = (fresh: Found[], own: Partial<Txn>) => entriesOf(fresh, [txn({ kind: 'move', toId: 'two', amount: 5_000_000, ...own })], at).change[0]![1];
+    expect(entriesOf([out, got('b', two, 'in', 5_000_000)], [], at).add[0]).not.toHaveProperty('toAt');
+    // Written down by hand: both sides at once, or one of them with a later file.
+    expect(patch([out, into], {})).toMatchObject({ time: '12:00', toAt: '1405-10-05 12:04' });
+    expect(patch([into], { sms: ['a'], time: '12:00' })).toEqual({ sms: ['a', 'b'], toAt: '1405-10-05 12:04' });
+    // As long as nobody told when it left, it has the time of its arrival, and keeps that for the other account.
+    const first = { sms: ['b'], day: '1405-10-05', time: '12:04', toAt: '1405-10-05 12:04' };
+    expect(patch([into], {})).toEqual(first);
+    expect({ ...first, ...patch([out], { ...first, toLeft: 9_000_000 }) }).toEqual({ sms: ['a', 'b'], day: '1405-10-05', time: '12:00', toAt: '1405-10-05 12:04' });
+    // Some banks take hours.
+    expect(patch([got('b', two, 'in', 5_000_000, '1405-10-05', '16:30')], { sms: ['a'], time: '12:00' })).toEqual({ sms: ['a', 'b'], toAt: '1405-10-05 16:30' });
+    // A message that does not say when tells nothing new.
+    expect(patch([got('b', two, 'in', 5_000_000, null, null)], { sms: ['a'], day: TODAY, time: '08:00' })).toEqual({ sms: ['a', 'b'] });
   });
   test('what the bank kept on the way is its fee', () => {
     const [t] = entriesOf([got('out', one, 'out', 5_010_000), got('in', two, 'in', 5_000_000)], [], at).add;
@@ -738,11 +754,11 @@ describe('what is written down', () => {
   test('the other half may have come with an earlier file', () => {
     const out = txn({ id: 'sms-a', sms: ['a'], amount: 5_010_000, time: '12:00' });
     expect(entriesOf([got('b', two, 'in', 5_000_000, '1405-10-05', '12:04')], [out], at)).toEqual({
-      add: [], change: [[out, { kind: 'move', accountId: 'one', toId: 'two', amount: 5_000_000, day: '1405-10-05', time: '12:00', fee: 10_000, categoryId: MISC_ID, source: undefined, sms: ['a', 'b'] }]],
+      add: [], change: [[out, { kind: 'move', accountId: 'one', toId: 'two', amount: 5_000_000, day: '1405-10-05', time: '12:00', toAt: '1405-10-05 12:04', fee: 10_000, categoryId: MISC_ID, source: undefined, sms: ['a', 'b'] }]],
     });
     const into = txn({ id: 'sms-b', sms: ['b'], kind: 'in', accountId: 'two', amount: 5_000_000, time: '12:04' });
     expect(entriesOf([got('a', one, 'out', 5_000_000)], [into], at)).toEqual({
-      add: [], change: [[into, { kind: 'move', accountId: 'one', toId: 'two', amount: 5_000_000, day: '1405-10-05', time: '12:00', fee: undefined, categoryId: undefined, source: undefined, sms: ['a', 'b'] }]],
+      add: [], change: [[into, { kind: 'move', accountId: 'one', toId: 'two', amount: 5_000_000, day: '1405-10-05', time: '12:00', toAt: '1405-10-05 12:04', fee: undefined, categoryId: undefined, source: undefined, sms: ['a', 'b'] }]],
     });
   });
   test('but not when it already has a name, or was written by hand', () => {
@@ -851,7 +867,7 @@ describe('a fee that the bank kept without a word', () => {
   test('of a move is the fee of that move', () => {
     const [out, into] = [tells('a', 'out', 7 * M, '12:00', 41_448_000), tells('b', 'in', 7 * M, '12:01', 50 * M, two)];
     expect(entriesOf([out, into], [had(48_520_000)], at)).toEqual({
-      add: [{ id: 'sms-a', kind: 'move', accountId: 'one', toId: 'two', amount: 7 * M, fee: 72_000, categoryId: MISC_ID, day: DAY, time: '12:00', left: 41_448_000, toLeft: 50 * M, sms: ['a', 'b'] }],
+      add: [{ id: 'sms-a', kind: 'move', accountId: 'one', toId: 'two', amount: 7 * M, fee: 72_000, categoryId: MISC_ID, day: DAY, time: '12:00', toAt: `${DAY} 12:01`, left: 41_448_000, toLeft: 50 * M, sms: ['a', 'b'] }],
       change: [],
     });
     const own = txn({ kind: 'move', toId: 'two', amount: 7 * M, time: '12:30' });
@@ -971,6 +987,17 @@ describe('a fee that the bank kept without a word', () => {
   });
 });
 
+describe('what came from the messages of an account', () => {
+  test('are the items of both its sides, and the fees that were found for them', () => {
+    const own = came('a', { amount: M });
+    const fee = txn({ id: 'sms-a-fee', amount: 72_000, categoryId: MISC_ID, note: FEE_NOTE });
+    const [out, into] = [came('b', { kind: 'move', toId: 'two' }), came('c', { kind: 'move', accountId: 'two', toId: 'one' })];
+    const others = [txn({}), came('d', { accountId: 'two' }), txn({ id: 'sms-c-fee', accountId: 'two' }), txn({ id: 'sms-x-fee' })];
+    expect(cameFrom('one', [...others, own, fee, out, into])).toEqual([own, fee, out, into]);
+    expect(cameFrom('two', [...others, own, fee, out, into]).map((t) => t.id)).toEqual(['sms-d', 'sms-c-fee', 'sms-b', 'sms-c']);
+  });
+});
+
 describe('the bank and the app side by side', () => {
   const account: Account = { ...base(), type: 'account', name: 'بانک', opening: 10 * M, openedAt: `${DAY} 08:00`, active: true, order: 0, id: 'one' };
 
@@ -988,6 +1015,13 @@ describe('the bank and the app side by side', () => {
   test('also from the side where a move arrived', () => {
     const move = came('a', { kind: 'move', accountId: 'two', toId: 'one', amount: 3 * M, fee: 10_000, time: '12:00', left: 5, toLeft: 13 * M });
     expect(toldOf(account, [move])).toMatchObject({ bank: 13 * M, book: 13 * M, day: DAY, time: '12:00' });
+  });
+  test('there it counts from when it arrived', () => {
+    const move = came('a', { kind: 'move', accountId: 'two', toId: 'one', amount: 3 * M, time: '07:58', toAt: `${DAY} 08:00`, toLeft: 13 * M });
+    expect(toldOf(account, [move])).toEqual({ bank: 13 * M, book: 13 * M, day: DAY, time: '08:00', since: { day: DAY, time: '08:00' } });
+    // Something that was bought between the two minutes came before it.
+    const between = came('b', { amount: M, time: '08:01', left: 9 * M });
+    expect(toldOf(account, [came('a', { ...move, toAt: `${DAY} 08:02`, toLeft: 12 * M }), between])).toMatchObject({ bank: 12 * M, book: 12 * M, time: '08:02' });
   });
   test('the last one is the one that follows from the others, when two came in one minute', () => {
     const [a, b] = [came('a', { amount: M, time: '12:00', left: 9 * M }), came('b', { amount: 5_000, time: '12:00', left: 8_995_000 })];

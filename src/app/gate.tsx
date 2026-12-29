@@ -7,7 +7,7 @@ import { nextName } from './accounts.tsx';
 import { Jib, type Mood } from './mascot.tsx';
 import { Icon, MoneyInput } from './parts.tsx';
 import { faceName, isApple, isInstalled, takeFile } from './platform.ts';
-import { fileProblem, InstallSteps, PassField, PassName, passProblem } from './settings.tsx';
+import { fileProblem, InstallSteps, PassAdvice, PassField, PassName, passProblem } from './settings.tsx';
 import { prepareFace, showSample, start, startFromFile, unlock, unlockWithFace, useStore, wipe } from './store.ts';
 import { cell } from './ui.ts';
 
@@ -82,6 +82,7 @@ export function First() {
           <PassName />
           <PassField label="رمز" value={one} onChange={setOne} fresh />
           <PassField label="تکرارِ رمز" value={two} onChange={setTwo} fresh />
+          <PassAdvice pass={one} />
           {problem && <p className="hint warn" role="alert">{problem}</p>}
           <button type="submit" className="main wide">بعدی</button>
           <button type="button" className="link" onClick={() => to('hello')}>برگرد</button>

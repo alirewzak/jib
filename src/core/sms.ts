@@ -1,5 +1,5 @@
 import { en } from './digits.ts';
-import { isUnnamed, sortNewest } from './ledger.ts';
+import { isUnnamed, momentIn, sortNewest } from './ledger.ts';
 import { type Account, type Category, type Feed, MISC_ID, type Place, type Shape, type Txn } from './model.ts';
 import type { Rial } from './money.ts';
 import { addDays, type Day, daysBetween, monthLen, monthName, toShamsi } from './shamsi.ts';
@@ -790,9 +790,17 @@ const TOGETHER = 30;
 /** The id of a fee that no message told, with the key of the message it belongs to. */
 const HIDDEN = /^sms-(.+)-fee$/;
 
-/** What one item did to an account. */
+/** What the messages of an account have written down: their items, and the fees that were found for these. */
+export function cameFrom(accountId: string, txns: readonly Txn[]): Txn[] {
+  const own = new Set(txns.filter((t) => t.sms?.length && (t.accountId === accountId || t.toId === accountId)));
+  const keys = new Set([...own].flatMap((t) => (t.accountId === accountId ? t.sms! : [])));
+  return txns.filter((t) => own.has(t) || (t.accountId === accountId && keys.has(HIDDEN.exec(t.id)?.[1] ?? '')));
+}
+
+/** What one item did to an account, and when it did. */
 interface Step<T> {
   item: T;
+  at: Moment;
   /** The hidden fee that was found for it. */
   fee: T | undefined;
   minute: number;
@@ -867,9 +875,10 @@ function walk<T extends NewTxn & { createdAt?: number }>(id: string, items: read
   const made = (s: Step<T>): number => s.item.createdAt ?? Number.MAX_SAFE_INTEGER;
   const steps = own.filter((t) => fees.get(hiddenIn(t)) !== t).map((item): Step<T> => {
     const from = item.accountId === id;
+    const [day, time] = momentIn(item, id).split(' ') as [Day, string];
     const fee = from ? fees.get(item.sms?.[0] ?? '') : undefined;
     const by = from && item.kind !== 'in' ? -item.amount - (item.kind === 'move' ? item.fee ?? 0 : 0) : item.amount;
-    return { item, fee, minute: minuteOf(item), by: by - (fee?.amount ?? 0), told: from ? item.left : item.toLeft, gap: null };
+    return { item, at: { day, time }, fee, minute: minuteOf({ day, time }), by: by - (fee?.amount ?? 0), told: from ? item.left : item.toLeft, gap: null };
   }).sort((a, b) => a.minute - b.minute || quiet(a) - quiet(b) || made(a) - made(b));
 
   let left: Rial | null = null;
@@ -897,7 +906,7 @@ export function toldOf(account: Account, txns: Iterable<Txn>): Told | null {
   let book = account.opening;
   let told: Told | null = null;
   let after: Rial[] = [];
-  for (const { item: { day, time, early, sms }, by, told: bank } of walk(account.id, [...txns].filter((t) => !t.deleted))) {
+  for (const { item: { early, sms }, at: { day, time }, by, told: bank } of walk(account.id, [...txns].filter((t) => !t.deleted))) {
     // Counted the same way as the balance that the app shows.
     if (`${day} ${time}` < account.openedAt) continue;
     if (!early) book += by;
@@ -940,6 +949,14 @@ const momentOf = ({ day, time }: Reading, next: Moment, now: Moment): Moment =>
   day ? { day, time: time ?? (day === now.day ? now.time : '12:00') }
     : { day: time && time > next.time ? addDays(next.day, -1) : next.day, time: time ?? next.time };
 
+/** What a new account begins with: what was in it right before its first message. Null when that does not tell what is left. */
+export function startOf(reading: Reading, at: Moment): Pick<Account, 'opening' | 'openedAt'> | null {
+  const { way, amount, balance } = reading;
+  if (!way || !amount || balance === null) return null;
+  const { day, time } = momentOf(reading, at, at);
+  return { opening: way === 'out' ? balance + amount : balance - amount, openedAt: `${day} ${time}` };
+}
+
 /** What the messages did, in the order of time. */
 function halvesOf(fresh: readonly Found[], at: Moment): Half[] {
   const halves: Half[] = [];
@@ -958,6 +975,9 @@ function hasSide(t: Txn, side: Way): boolean {
   const arrived = t.left === undefined && t.toLeft !== undefined;
   return count > 1 || (count === 1 && (side === 'in') === arrived);
 }
+
+/** When a move arrived, if that was not in the minute in which it left. */
+const arrivedAt = (into: Moment, out: Moment): string | undefined => (apart(into, out) ? `${into.day} ${into.time}` : undefined);
 
 const filled = <T extends object>(item: T): T => Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) as T;
 
@@ -986,14 +1006,17 @@ export function entriesOf(fresh: readonly Found[], txns: readonly Txn[], at: Mom
     const t = nearest(live.filter((x) => takes(x, h)), h);
     if (!t) return true;
     const arrived = t.kind === 'move' && h.kind === 'in';
-    const keys = changes.get(t.id)?.[1].sms ?? t.sms ?? [];
-    // The bank knows better when it was. A move has the time of the side the money left.
+    const now = { ...t, ...changes.get(t.id)?.[1] };
+    const keys = now.sms ?? [];
+    // The bank knows better when it was. A move has the time of the side the money left, as soon as that is told, and remembers when it arrived.
     const knows = h.timed && !(arrived && (hasSide(t, 'out') || used.has(`${t.id} out`)));
+    const toAt = arrived && h.timed ? (knows ? `${h.day} ${h.time}` : arrivedAt(h, now)) : undefined;
     used.add(`${t.id} ${h.kind}`);
     change(t, {
       sms: arrived ? [...keys, h.key] : [h.key, ...keys],
       ...(h.left === undefined ? {} : arrived ? { toLeft: h.left } : { left: h.left }),
       ...(knows ? { day: h.day, time: h.time } : {}),
+      ...(toAt ? { toAt } : {}),
       // What the user has said stays.
       ...(t.kind === 'move' || (h.fee && t.categoryId) ? {} : Object.fromEntries(Object.entries(nameFor(h)).filter(([key]) => !t[key as keyof Txn]))),
     });
@@ -1027,7 +1050,7 @@ export function entriesOf(fresh: readonly Found[], txns: readonly Txn[], at: Mom
     const [out, into] = h.kind === 'out' ? [h, mate] : [mate, h];
     const keys = (x: Half | Txn): string[] => ('key' in x ? [x.key] : x.sms!);
     const move = {
-      kind: 'move' as const, accountId: out.accountId, toId: into.accountId, amount: into.amount, day: out.day, time: out.time,
+      kind: 'move' as const, accountId: out.accountId, toId: into.accountId, amount: into.amount, day: out.day, time: out.time, toAt: arrivedAt(into, out),
       fee: fee || undefined, categoryId: fee ? MISC_ID : undefined, left: out.left, toLeft: into.left, sms: [...keys(out), ...keys(into)],
     };
     if ('key' in mate) add.push(filled({ id: `sms-${keys(out)[0]}`, ...move }));

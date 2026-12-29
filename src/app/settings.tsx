@@ -42,6 +42,10 @@ export const PassName = () => <input className="away" type="text" autoComplete="
 export const passProblem = (one: string, two: string): string | null =>
   passLength(one) < SHORTEST_PASS ? `رمز دستِ‌کم ${fa(SHORTEST_PASS)} حرف یا رقم باشد.` : samePass(one, two) ? null : 'تکرارِ رمز با خودش یکی نیست.';
 
+/** Digits alone are soon tried out by a machine, once somebody has the backup file. */
+export const PassAdvice = ({ pass }: { pass: string }) => passLength(pass) >= SHORTEST_PASS && /^\p{Nd}{1,11}$/u.test(pass.trim())
+  && <p className="hint">این رمز فقط رقم است. با چند حرف کنارش، فایلِ پشتیبانت برای دیگران خیلی سخت‌تر باز می‌شود.</p>;
+
 function PassSheet({ onClose }: { onClose: () => void }) {
   const [from, setFrom] = useState('');
   const [one, setOne] = useState('');
@@ -68,6 +72,7 @@ function PassSheet({ onClose }: { onClose: () => void }) {
         <PassField label="رمزِ فعلی" value={from} onChange={setFrom} first />
         <PassField label="رمزِ تازه" value={one} onChange={setOne} fresh />
         <PassField label="تکرارِ رمزِ تازه" value={two} onChange={setTwo} fresh />
+        <PassAdvice pass={one} />
         {problem && <p className="hint warn" role="alert">{problem}</p>}
         <button type="submit" className="main wide" disabled={busy}>{busy ? 'کمی صبر کن…' : 'عوض کن'}</button>
       </form>

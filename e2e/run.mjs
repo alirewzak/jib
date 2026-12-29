@@ -434,6 +434,30 @@ const scenarios = {
     await app.sheet.waitFor({ state: 'detached' });
     assert.match(await stands('رضا'), /۲۰۰ هزار بدهی/);
 
+    // Moved between the own accounts, as it seemed at first. It was for the others, and the fee went with it.
+    await app.go('home');
+    const before = await app.pocket();
+    await page.locator('.nav .add').click();
+    await app.pick('جابه‌جا کردم');
+    await app.type('500000');
+    await app.sheet.getByRole('button', { name: /^کارمزد/ }).click();
+    await app.type('900');
+    await app.pick('تمام');
+    await app.pick('ثبتِ جابه‌جایی');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), before - 900);
+    await page.locator('.row.move').first().click();
+    await app.pick('خرج کردم');
+    await app.pick('دُنگی');
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), before - 500_000);
+    await page.locator('.row', { hasText: '۵۰۰٬۰۰۰ دادی' }).click();
+    await app.pick('پاک کن');
+    await app.sheet.waitFor({ state: 'detached' });
+    await page.locator('.row', { hasText: 'نفر' }).first().click();
+    await page.locator('h1', { hasText: 'با سارا' }).waitFor();
+
     // Over: put away, and still there.
     await app.tap('تغییرِ اسم و آدم‌ها');
     await app.sheet.getByText('تمام شد؛ کنارش بگذار').click();
@@ -950,6 +974,87 @@ const scenarios = {
     await app.sheet.waitFor({ state: 'detached' });
     assert.equal(await app.pocket(), 30_000_000);
     assert.match(await app.spentOn('سلامت'), /۳۴۰ هزار/);
+
+    // Paid from cash that was never counted: below zero, and set to nothing with one number.
+    await page.locator('.nav .add').click();
+    await app.type('200000');
+    await app.sheet.getByRole('button', { name: /^از حسابِ/ }).click();
+    await app.sheet.locator('.choices button', { hasText: 'پولِ نقد' }).click();
+    await app.pick('هدیه');
+    await app.sheet.waitFor({ state: 'detached' });
+    await app.go('accounts');
+    await page.locator('.card', { hasText: 'پولِ نقد' }).click();
+    const real = page.getByLabel('الان واقعاً چقدر در این حساب است؟، به تومان');
+    assert.deepEqual([await real.inputValue(), await real.getAttribute('placeholder')], ['', '−۲۰۰٬۰۰۰']);
+    await app.sheet.getByText('۲۰۰٬۰۰۰ تومان کمتر از صفر').waitFor();
+    await real.fill('0');
+    await app.sheet.getByText('۲۰۰٬۰۰۰ تومان بیشتر').waitFor();
+    await app.pick('ذخیره');
+    await app.toast('یک واریزِ بی‌نام نوشتم');
+    assert.equal(number(await app.text('.card.cash')), 0);
+  },
+
+  /** What was bought on the first evening is written down the next morning, by a clock that shows an earlier hour. */
+  async firstday({ open }) {
+    const app = await open();
+    const { page } = app;
+    await page.clock.setSystemTime('2026-12-28T21:00:00+03:30');
+    await app.start();
+    await page.clock.setSystemTime('2026-12-29T09:15:00+03:30');
+    await page.clock.runFor(21_000);
+    await app.unlock();
+    await page.locator('.purse').waitFor();
+    const add = async (amount) => {
+      await page.locator('.nav .add').click();
+      await app.type(amount);
+      await app.sheet.getByRole('button', { name: /^زمان/ }).click();
+      await app.sheet.locator('.quick').getByRole('button', { name: 'دیروز', exact: true }).click();
+      await app.sheet.locator('.day-pick').waitFor({ state: 'detached' });
+    };
+    await add('800000');
+    assert.equal(await app.sheet.getByText('پیش از شروعِ برنامه').count(), 0);
+    await app.pick('شام و کافه');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 19_700_000);
+
+    // Shared with others, it is the same evening.
+    await add('300000');
+    await app.pick('دُنگی');
+    await app.sheet.getByLabel('اسمِ نفرِ بعد').fill('سارا');
+    await app.pick('ادامه');
+    await app.sheet.getByText('نفری ۱۵۰٬۰۰۰ تومان').waitFor();
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 19_400_000);
+
+    // And so is money that went from one own account to another.
+    await add('1000000');
+    await app.pick('جابه‌جا کردم');
+    await app.pick('ثبتِ جابه‌جایی');
+    await app.sheet.waitFor({ state: 'detached' });
+    await app.go('accounts');
+    assert.match(await app.text('.card.cash'), /۱٬۵۰۰٬۰۰۰/);
+
+    // Whoever chooses an earlier hour means it, and is told what that does. The way to the others takes it along.
+    await app.go('home');
+    await add('90000');
+    await app.sheet.getByRole('button', { name: /^زمان/ }).click();
+    await app.sheet.locator('input[type=time]').fill('18:30');
+    await app.sheet.getByText('این ساعت پیش از شروعِ برنامه است').waitFor();
+    await app.sheet.getByRole('button', { name: /^زمان/ }).click();
+    await app.pick('دُنگی');
+    await app.sheet.getByText('این ساعت پیش از شروعِ برنامه است').waitFor();
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 19_400_000);
+    await add('70000');
+    await app.sheet.getByRole('button', { name: /^زمان/ }).click();
+    await app.sheet.getByText('قبل از شروعِ برنامه بوده').click();
+    await app.pick('دُنگی');
+    await app.sheet.getByRole('button', { name: 'زمان: دیروز، قبل از شروع' }).waitFor();
+    await app.pick('ثبت');
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await app.pocket(), 19_400_000);
   },
 
   async backup({ open }) {

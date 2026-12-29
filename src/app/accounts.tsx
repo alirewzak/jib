@@ -9,7 +9,7 @@ import { Groups } from './group.tsx';
 import { Title } from './info.tsx';
 import { Icon, Money, MoneyInput, Patch, Secret } from './parts.tsx';
 import { Sheet, useChanged } from './sheet.tsx';
-import { addAccount, addTxn, change, useData, useStore } from './store.ts';
+import { addAccount, change, correctAccount, useData, useStore } from './store.ts';
 import { closeSheet, openSheet, say, useSave } from './ui.ts';
 
 export function AccountsPage() {
@@ -91,12 +91,16 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
   /** What the bank said last, when that is why the sheet was opened. */
   const [bank] = useState(() => (told ? toldOf(account, data.txns) : null));
   const [name, setName] = useState(account.name);
-  const [real, setReal] = useState<Rial | null>(Math.max(0, bank ? written + bank.bank - bank.book : written));
+  /** Nobody types in less than nothing. An account that is below it starts with an empty field. */
+  const [real, setReal] = useState<Rial | null>(() => {
+    const now = bank ? written + bank.bank - bank.book : written;
+    return now < 0 ? null : now;
+  });
   const [mistake, setMistake] = useState(false);
   const [active, setActive] = useState(account.active);
   const changed = useChanged(name.trim(), real, mistake, active);
   const used = data.txns.some((t) => t.accountId === account.id || t.toId === account.id);
-  const gap = real === null || real === Math.max(0, written) ? 0 : real - written;
+  const gap = real === null ? 0 : real - written;
 
   const saving = useSave();
   const save = async (): Promise<void> => {
@@ -104,9 +108,8 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
     const first = bank && gap ? bank.bank - bank.book : gap;
     const patch: Partial<Account> = { name: name.trim() || account.name, active };
     if (mistake) patch.opening = account.opening + first;
-    await change<Account>([account, patch]);
     const items = [{ by: mistake ? 0 : first, at: bank ? sooner(bank.since, account.openedAt) : now() }, { by: gap - first, at: now() }].filter((x) => x.by);
-    for (const { by, at } of items) await addTxn({ kind: by < 0 ? 'out' : 'in', accountId: account.id, amount: Math.abs(by), day: at.day, time: at.time, note: 'فاصله با عددِ واقعی' });
+    await correctAccount(account, patch, items.map(({ by, at }) => ({ kind: by < 0 ? 'out' : 'in', accountId: account.id, amount: Math.abs(by), day: at.day, time: at.time, note: 'فاصله با عددِ واقعی' })));
     say(items.length > 1 ? 'دو موردِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمشان را بگو'
       : !items[0] ? 'تغییر ذخیره شد' : items[0].by < 0 ? 'یک خرجِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو' : 'یک واریزِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو');
   };
@@ -125,7 +128,8 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
       </>
     }>
       {bank && <p className="ask small">آخرین پیامک {dayLabel(bank.day, today)}، ساعتِ {fa(bank.time)} می‌گوید {toman(bank.bank)} تومان مانده بود؛ این‌جا {toman(bank.book)} تومان نوشته شده بود.</p>}
-      <MoneyInput label="الان واقعاً چقدر در این حساب است؟" value={real} onChange={setReal} />
+      <MoneyInput label="الان واقعاً چقدر در این حساب است؟" value={real} onChange={setReal} placeholder={written < 0 ? toman(written) : '۰'} />
+      {written < 0 && real === null && <p className="hint">این‌جا {toman(-written)} تومان کمتر از صفر نوشته شده. عددِ واقعی را بنویس تا درست شود؛ اگر حساب خالی است، صفر.</p>}
       {gap !== 0 && (
         <fieldset className="why">
           <legend>{toman(Math.abs(gap))} تومان {gap < 0 ? 'کمتر' : 'بیشتر'} از چیزی است که نوشته شده. چرا؟</legend>

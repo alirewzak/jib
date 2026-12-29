@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { fa } from '../core/digits.ts';
-import { frequent, guessFor, unnamed } from '../core/ledger.ts';
+import { frequent, guessFor, sinceOpened, unnamed } from '../core/ledger.ts';
 import { type Account, ME, MISC_ID, type Source, SOURCES, type Txn } from '../core/model.ts';
 import { type Rial, short, toman } from '../core/money.ts';
 import { type Day, dayLabel, now } from '../core/shamsi.ts';
@@ -8,7 +8,7 @@ import { SPLIT, splitUp } from './cost.tsx';
 import { Info } from './info.tsx';
 import { Jib } from './mascot.tsx';
 import { AmountZone, Chip, Icon, Kinds, Money, nameOf, Patch, Tiles, type Tile, TomanField, usableTiles } from './parts.tsx';
-import { AccountPick, DayPick } from './picks.tsx';
+import { AccountPick, BeforeStart, DayPick } from './picks.tsx';
 import { recordTxn, removeTxn } from './record.ts';
 import { Sheet, useChanged } from './sheet.tsx';
 import { change, type Data, useData, useStore } from './store.ts';
@@ -58,9 +58,12 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   };
   const main = panel === 'none';
 
-  const opened = data.accounts.find((a) => a.id === accountId)?.openedAt.slice(0, 10) ?? '';
+  const account = (a: string): Account | undefined => data.accounts.find((x) => x.id === a);
+  const onFirstDay = kind !== 'move' && Boolean(account(accountId)?.openedAt.startsWith(day));
   /** On the first day itself only the user knows whether it was before the balance was typed in. */
-  const before = early && kind !== 'move' && day === opened;
+  const before = early && onFirstDay;
+  /** When it was, for these accounts. As long as nobody chose the hour, the clock says nothing about another day. */
+  const at = (...of: string[]): Pick<Txn, 'day' | 'time'> => ({ day, time: timed || before ? time : sinceOpened(day, time, of.map(account)) });
   const save = (what: Partial<Txn>): void => {
     if (!amount) type();
     if (!amount || (kind === 'move' && accountId === toId) || (kind === 'in' && what.source === 'refund' && !what.categoryId)) return setAsked(asked + 1);
@@ -69,7 +72,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
     // What the bank said was left holds only for that account at that moment.
     const elsewhere = old && (old.kind !== kind || old.accountId !== accountId || old.toId !== to || old.day !== day || old.time !== time);
     const fields = {
-      kind, accountId, amount, day, time,
+      kind, accountId, amount, ...at(accountId, to ?? ''),
       toId: to,
       fee: cost || undefined,
       note: note.trim() || undefined,
@@ -79,7 +82,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
     };
     saving(async () => {
       if (!old) return recordTxn(fields);
-      await change<Txn>([old, { ...fields, ...(elsewhere ? { left: undefined, toLeft: undefined } : {}) }]);
+      await change<Txn>([old, { ...fields, ...(elsewhere ? { left: undefined, toLeft: undefined, toAt: undefined } : {}) }]);
       say('تغییر ذخیره شد');
     });
   };
@@ -94,7 +97,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   /** Several people share it. What was typed so far goes along. */
   const share = (): void => openSheet(splitUp(data, {
     ...(old ? { id: old.id } : {}),
-    draft: { amount, accountId, day, time, note: note.trim(), ...(kind === 'in' ? { back: true, to: ME } : {}) },
+    draft: { amount, accountId, day, time, timed, early: before, note: note.trim(), ...(kind === 'in' ? { back: true, to: ME } : {}) },
   }));
 
   return (
@@ -112,7 +115,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
         {main && !amount && !asked && often.length > 0 && (
           <div className="often">
             {often.map((f) => (
-              <button type="button" key={`${f.categoryId}${f.amount}${f.note}`} onClick={() => saving(() => recordTxn({ kind: 'out', day, time, ...f }))}>
+              <button type="button" key={`${f.categoryId}${f.amount}${f.note}`} onClick={() => saving(() => recordTxn({ kind: 'out', ...at(f.accountId), early: before && f.accountId === accountId ? true : undefined, ...f }))}>
                 <Patch icon={data.categories.find((c) => c.id === f.categoryId)?.icon ?? 'shapes'} size={14} />
                 {f.note ?? nameOf(data.categories, f.categoryId)}، {short(f.amount)}
               </button>
@@ -129,7 +132,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
           ? chip('fee', 'tag', fee ? `کارمزد ${toman(fee)}` : 'کارمزد', 'کارمزد')
           : chip('note', 'note', note.trim() || 'یادداشت', 'یادداشت')}
       </div>
-      {kind !== 'move' && day < opened && <p className="hint">این روز پیش از شروعِ برنامه است؛ در خرج‌ها می‌آید ولی پولِ حساب را عوض نمی‌کند.</p>}
+      {kind !== 'move' && !before && <BeforeStart account={account(accountId)} day={day} time={timed ? time : null} />}
       {kind === 'move' && asked > 0 && accountId === toId && <p className="hint warn">دو حسابِ متفاوت انتخاب کن.</p>}
 
       {main && !old && kind !== 'move' && <p className="ask-for">{kind === 'out' ? 'برای چی بود؟' : 'از کجا آمد؟'} یکی را بزن تا ثبت شود.</p>}
@@ -148,7 +151,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
         {panel === 'from' && <AccountPick data={data} picked={accountId} onPick={(a) => { setAccountId(a); back(); }} />}
         {panel === 'to' && <AccountPick data={data} picked={toId} onPick={(a) => { setToId(a); back(); }} />}
         {panel === 'day' && <DayPick day={day} time={time} today={today} onPick={(d, t) => { setDay(d); setTime(t); if (t !== time) setTimed(true); if (d !== day) back(); }} />}
-        {panel === 'day' && kind !== 'move' && day === opened && (
+        {panel === 'day' && onFirstDay && (
           <label className="check"><input type="checkbox" checked={early} onChange={(e) => { setEarly(e.target.checked); back(); }} />
             <span>قبل از شروعِ برنامه بوده؛ پولِ حساب را عوض نکن</span></label>
         )}

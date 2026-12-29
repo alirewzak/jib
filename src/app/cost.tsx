@@ -1,6 +1,6 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { fa } from '../core/digits.ts';
-import { unnamed } from '../core/ledger.ts';
+import { sinceOpened, unnamed } from '../core/ledger.ts';
 import { type Group, ME, MISC_ID, type Person, type Shared, type Txn } from '../core/model.ts';
 import { type Rial, short, toman } from '../core/money.ts';
 import { dayLabel, now } from '../core/shamsi.ts';
@@ -8,7 +8,7 @@ import { namesIn, payments, personFor, splitCost, standings, usualGroup, usualPa
 import { Info } from './info.tsx';
 import { AmountZone, calledOf, Chip, Icon, Kinds, nameOf, Patch, type Tile, Tiles, usableTiles } from './parts.tsx';
 import { type Amounts, Head, OwnAmounts, People } from './people.tsx';
-import { AccountPick, DayPick } from './picks.tsx';
+import { AccountPick, BeforeStart, DayPick } from './picks.tsx';
 import { newsOf, removeTxn, sayRecorded } from './record.ts';
 import { CATEGORY_ICONS, type IconName } from './shapes.ts';
 import { Sheet, useChanged } from './sheet.tsx';
@@ -103,7 +103,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const [accountId, setAccountId] = useState((draft?.accountId || old?.accountId || (active.find((a) => a.id === lastAccount) ?? active[0])?.id) ?? '');
   const [day, setDay] = useState(draft?.day ?? old?.day ?? today);
   const [time, setTime] = useState(draft?.time ?? old?.time ?? now().time);
-  const [timed, setTimed] = useState(Boolean(old));
+  const [timed, setTimed] = useState(Boolean(old || draft?.timed));
   const [note, setNote] = useState(draft?.note ?? old?.note ?? '');
   const [category, setCategory] = useState(old?.categoryId);
   const categoryId = category ?? usualCategory(data, items);
@@ -122,6 +122,9 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const fromMe = back ? pay.from === ME : who.payers.includes(ME);
   const toMe = back && pay.to === ME;
   const called = (p: string): string => calledOf(group, p);
+  const opened = fromMe || toMe ? data.accounts.find((a) => a.id === accountId) : undefined;
+  /** The user has said that it was before the balance was typed in. */
+  const early = (draft ? draft.early : old?.early) && opened?.openedAt.startsWith(day) ? true : undefined;
 
   const save = (): void => {
     if (!total) field.current!.focus({ preventScroll: true });
@@ -132,7 +135,12 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
     const kind = toMe ? 'in' : 'out';
     const mine = toMe ? total : shared.paid[ME] ?? 0;
     const account = mine ? accountId : '';
-    const fields = { shared, kind, amount: mine, accountId: account, day, time, note: back ? undefined : note.trim() || undefined, categoryId: back ? undefined : categoryId, source: undefined } as const;
+    const fields = {
+      shared, kind, amount: mine, accountId: account, day, time: timed || early ? time : sinceOpened(day, time, [opened]), early,
+      note: back ? undefined : note.trim() || undefined, categoryId: back ? undefined : categoryId, source: undefined,
+      // Money that was only moved between the own accounts has these, and it may turn out to have been for others.
+      toId: undefined, fee: undefined, toLeft: undefined, toAt: undefined,
+    } as const;
     const own = back ? 0 : shared.parts[ME] ?? 0;
     const text = back
       ? `${called(pay.from)} ${short(total)} تومان به ${called(pay.to)} ${fromMe ? 'دادی' : 'داد'}`
@@ -195,15 +203,16 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
       <div className="chips">
         {was ? <Chip icon={group.icon} label="جمع" text={group.name} open={false} onTap={() => go('group', `id=${group.id}`)} /> : chip('group', group.icon, group.name, 'جمع')}
         {(fromMe || toMe) && chip('from', 'wallet', nameOf(data.accounts, accountId), toMe ? 'به حسابِ' : 'از حسابِ')}
-        {chip('day', 'calendar', `${dayLabel(day, today)}${timed ? `، ${fa(time)}` : ''}`, 'زمان')}
+        {chip('day', 'calendar', `${dayLabel(day, today)}${early ? '، قبل از شروع' : timed ? `، ${fa(time)}` : ''}`, 'زمان')}
       </div>
+      {!early && <BeforeStart account={opened} day={day} time={timed ? time : null} />}
       <div className="panel">
         {panel === 'group' && (
           <div className="choices">
             {data.groups.filter((g) => !g.done || g.id === group.id).map((g) => (
               <button type="button" key={g.id} aria-pressed={g.id === group.id} onClick={() => { setGroup(g); set(start(g, itemsOf(data, g))); setPanel('none'); }}><b>{g.name}</b><small>{fa(g.people.length)} نفر</small></button>
             ))}
-            <button type="button" onClick={() => openSheet({ kind: 'group', cost: { ...(id ? { id } : {}), ...(naming ? { naming } : {}), draft: { ...draft, back, amount, accountId, day, time, note } } })}><b>جمعِ تازه</b><Icon name="plus" size={20} /></button>
+            <button type="button" onClick={() => openSheet({ kind: 'group', cost: { ...(id ? { id } : {}), ...(naming ? { naming } : {}), draft: { ...draft, back, amount, accountId, day, time, timed, early: Boolean(early), note } } })}><b>جمعِ تازه</b><Icon name="plus" size={20} /></button>
           </div>
         )}
         {panel === 'from' && <AccountPick data={data} picked={accountId} onPick={(a) => { setAccountId(a); setPanel('none'); }} />}

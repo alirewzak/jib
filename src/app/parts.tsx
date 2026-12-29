@@ -120,11 +120,11 @@ export function Kinds<T extends string>({ label, of, value, onPick }: { label: s
   );
 }
 
-export function MoneyInput({ label, value, onChange }: { label: string; value: Rial | null; onChange: (value: Rial | null) => void }) {
+export function MoneyInput({ label, value, onChange, placeholder = '۰' }: { label: string; value: Rial | null; onChange: (value: Rial | null) => void; placeholder?: string }) {
   return (
     <label className="field">
       <span>{label}</span>
-      <span className="with-unit"><TomanField aria-label={`${label}، به تومان`} placeholder="۰" value={value} onChange={onChange} /><small>تومان</small></span>
+      <span className="with-unit"><TomanField aria-label={`${label}، به تومان`} placeholder={placeholder} value={value} onChange={onChange} /><small>تومان</small></span>
       {value ? <small className="soft">{words(value)}</small> : null}
     </label>
   );

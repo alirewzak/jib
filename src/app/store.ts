@@ -5,7 +5,7 @@ import { merge, touch } from '../core/merge.ts';
 import type { Rial } from '../core/money.ts';
 import { type Day, now } from '../core/shamsi.ts';
 import type { NewTxn } from '../core/sms.ts';
-import { clearAll, type Disk, openDb, readLocal, writeAll } from '../vault/db.ts';
+import { clearAll, type Disk, openDb, patchLocal, readLocal, readOne } from '../vault/db.ts';
 import { addFace, hasFace, openWithFace, removeFace } from '../vault/face.ts';
 import {
   adoptFile, changePass, createVault, hasVault, loadRecords, makeFile, openFile, openVault, rawKey, saveRecords, type Vault,
@@ -110,12 +110,17 @@ const device = (): string => vault?.device ?? 'sample';
 export const noteKey = (): CryptoKey | null => vault?.key ?? null;
 const newId = (): string => crypto.randomUUID();
 
+/** How many times this window has written something. */
+let written = 0;
+
 async function load(): Promise<void> {
-  const own = vault;
+  const [own, before] = [vault, written];
   if (!own) return;
   const { records, broken } = await loadRecords(db, own);
   // Locked in the meantime: nothing may appear on the screen any more.
   if (vault !== own) return;
+  // This window has written in the meantime, and what was read does not know of it.
+  if (written !== before) return load();
   set({ records: new Map(records.map((r) => [r.id, r])), broken, phase: 'open' });
 }
 
@@ -145,6 +150,7 @@ async function save(records: Rec[]): Promise<void> {
     }
     channel.postMessage('changed');
   }
+  written++;
   const next = new Map(state.records);
   for (const r of records) next.set(r.id, r);
   set({ records: next });
@@ -155,7 +161,8 @@ const stamp = (): { id: string; updatedAt: number; by: string } => ({ id: newId(
 export async function addTxn(t: Omit<Txn, 'type' | 'id' | 'updatedAt' | 'by' | 'createdAt'>): Promise<Txn> {
   const record: Txn = { ...t, ...stamp(), type: 'txn', createdAt: Date.now() };
   await save([record]);
-  if (t.accountId && t.accountId !== state.prefs.lastAccount) await setPrefs({ lastAccount: t.accountId });
+  // It is written down already. When this is not, only the next guess is a worse one.
+  if (t.accountId && t.accountId !== state.prefs.lastAccount) await setPrefs({ lastAccount: t.accountId }).catch(() => {});
   return record;
 }
 
@@ -196,10 +203,20 @@ export async function change<R extends Rec>(...changes: [record: R, patch: Parti
   await save(changes.map(([record, patch]) => touch((state.records.get(record.id) as R | undefined) ?? record, patch, device())));
 }
 
+/** Changes an account, together with the items that explain what was missing in it. */
+export async function correctAccount(account: Account, patch: Partial<Account>, items: readonly Omit<Txn, 'type' | 'id' | 'updatedAt' | 'by' | 'createdAt'>[]): Promise<void> {
+  const at = Date.now();
+  await save([
+    touch((state.records.get(account.id) as Account | undefined) ?? account, patch, device()),
+    ...items.map((t, i): Txn => ({ ...t, ...stamp(), type: 'txn', createdAt: at + i })),
+  ]);
+}
+
 export async function setPrefs(patch: Partial<Prefs>): Promise<void> {
-  const prefs = { ...state.prefs, ...patch };
-  set({ prefs });
-  if (!state.sample) await writeAll(db, [], { prefs });
+  set({ prefs: { ...state.prefs, ...patch } });
+  if (state.sample) return;
+  await patchLocal(db, 'prefs', patch);
+  channel.postMessage('prefs');
 }
 
 export const toggleVeil = (): void => void setPrefs({ veil: !state.prefs.veil });
@@ -299,8 +316,10 @@ export function leaveSample(): void {
 }
 
 channel.onmessage = ({ data }) => {
-  if (data === 'wiped') location.reload();
-  else if (!state.sample) void load();
+  if (data === 'wiped') return location.reload();
+  if (state.sample) return;
+  if (data !== 'prefs') return void load();
+  void readOne(db, 'prefs').then((prefs) => set({ prefs: { ...PREFS, ...(prefs as Partial<Prefs> | undefined) } }), () => {});
 };
 
 /** Keeps the date right in an app that stays open, and locks it when nobody is there. */

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { Account, Category, Txn } from '../src/core/model.ts';
 import {
   alertFor, balances, budgetOf, byDay, coveredMonths, frequent, guessFor, incomeBy, limitAt, monthSum, pocketOf, sameTimeLastMonth, spentBy, suggestLimits,
-  newestDays, sortNewest, tradeOf, unnamed,
+  newestDays, sinceOpened, sortNewest, tradeOf, unnamed,
 } from '../src/core/ledger.ts';
 import { RESALE_ID } from '../src/core/model.ts';
 
@@ -50,8 +50,32 @@ describe('balances', () => {
     expect(b.get('bank')).toBe(700 * T);
     expect(b.get('cash')).toBe(200 * T);
   });
+  test('money that arrived in another minute than it left counts from the minute it arrived', () => {
+    const [from, to] = [account('bank', 800 * T, '1405-10-08 19:01'), account('cash', 900 * T, '1405-10-08 19:03')];
+    const move = (extra: Partial<Txn>) => balances([from, to], [txn({ kind: 'move', toId: 'cash', amount: 64 * T, time: '19:01', ...extra })]);
+    expect([...move({ toAt: '1405-10-08 19:03' }).values()]).toEqual([736 * T, 964 * T]);
+    expect([...move({ toAt: '1405-10-08 19:02' }).values()]).toEqual([736 * T, 900 * T]);
+    expect([...move({ time: '19:00', toAt: '1405-10-08 19:03' }).values()]).toEqual([800 * T, 964 * T]);
+    expect([...move({ toAt: '1405-10-08 19:03', early: true }).values()]).toEqual([800 * T, 900 * T]);
+  });
   test('items of an account that no longer exists are ignored', () => {
     expect(balances([bank], [txn({ accountId: 'gone' })]).get('bank')).toBe(1_000 * T);
+  });
+});
+
+describe('something whose hour nobody said', () => {
+  const [evening, night, later] = [account('a', 0, '1405-10-07 21:00'), account('b', 0, '1405-10-07 22:30'), account('c', 0, '1405-10-20 09:00')];
+  test('is not put before the balance that was typed in on that day', () => {
+    // Written down the next morning: the clock says 09:15, and it was yesterday evening.
+    expect(sinceOpened('1405-10-07', '09:15', [evening])).toBe('21:00');
+    expect(sinceOpened('1405-10-07', '21:40', [evening])).toBe('21:40');
+    expect(sinceOpened('1405-10-07', '09:15', [evening, night])).toBe('22:30');
+    expect(balances([evening], [txn({ accountId: 'a', day: '1405-10-07', time: sinceOpened('1405-10-07', '09:15', [evening]) })]).get('a')).toBe(-100 * T);
+  });
+  test('keeps its hour on every other day, and without an account', () => {
+    for (const day of ['1405-10-06', '1405-10-08', '1405-10-20']) expect(sinceOpened(day, '09:15', [evening, night])).toBe('09:15');
+    expect(sinceOpened('1405-10-07', '09:15', [later, undefined])).toBe('09:15');
+    expect(sinceOpened('1405-10-07', '09:15', [])).toBe('09:15');
   });
 });
 

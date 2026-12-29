@@ -3,8 +3,8 @@ import { fa } from '../core/digits.ts';
 import { sortNewest, unnamed } from '../core/ledger.ts';
 import { type Account, BANKS, CASH_ID, type Feed, type Txn } from '../core/model.ts';
 import { type Rial, toman } from '../core/money.ts';
-import { dayLabel, now } from '../core/shamsi.ts';
-import { type Asked, entriesOf, hidesCodes, learn, read, type Reading, sortOut, type Spot, toldOf, wordBefore } from '../core/sms.ts';
+import { type Day, dayLabel, now, sooner } from '../core/shamsi.ts';
+import { type Asked, cameFrom, entriesOf, hidesCodes, learn, read, type Reading, sortOut, type Spot, startOf, toldOf, wordBefore } from '../core/sms.ts';
 import { nextName } from './accounts.tsx';
 import type { Hue } from './hues.ts';
 import { Info, Title } from './info.tsx';
@@ -36,6 +36,8 @@ interface Pile {
   ids: readonly string[];
   /** The account that was just connected, when it is the first one ever. */
   joined?: string | undefined;
+  /** All of it happened by then: after that the user typed in what is left. Without this, by now. */
+  until?: { day: Day; time: string } | undefined;
   /** The message that is being asked about, and how many are left with it. */
   asked: Asked;
   left: number;
@@ -52,19 +54,19 @@ function askNames(first: readonly string[]): void {
 }
 
 /** Writes down every message of a known account, then asks about the others one after the other. */
-export async function take(text: string, so: Pick<Pile, 'written' | 'ids' | 'joined'> = { written: 0, ids: [] }): Promise<void> {
+export async function take(text: string, so: Pick<Pile, 'written' | 'ids' | 'joined' | 'until'> = { written: 0, ids: [] }): Promise<void> {
   const { records, prefs, today } = getState();
   const { feeds, categories } = dataOf(records);
   const txns = allTxns();
   const found = sortOut(text, { feeds, txns, skipped: new Set(prefs.smsSkipped), today });
-  const { add, change: changed } = entriesOf(found.fresh, txns, now(), categories);
+  const { add, change: changed } = entriesOf(found.fresh, txns, so.until ?? now(), categories);
   if (add.length || changed.length) await recordSms(add, changed);
   const written = so.written + found.fresh.length;
   const ids = [...so.ids, ...add.map((t) => t.id)];
 
   const [next] = found.unknown;
   if (next) {
-    pile.set({ text, written, ids, joined: so.joined, asked: next, left: found.unknown.length });
+    pile.set({ text, written, ids, joined: so.joined, until: so.until, asked: next, left: found.unknown.length });
     if (sheet.get()?.kind !== 'sms') openSheet({ kind: 'sms' });
     return;
   }
@@ -213,10 +215,11 @@ function Ask({ asked: { key: id, text, reading, shop }, left, work }: { asked: A
   const connect = (): void => {
     if (!shape || amount === null || !way || !accountId || (isNew && !name.trim())) return setMissed(missed + 1);
     work(async () => {
-      const when = now();
-      const moment = `${shown.day ?? when.day} ${shown.time ?? when.time}`;
-      // What the bank says was left after it tells what there was before it.
-      const fresh = !isNew ? null : balance === null ? newAccount(name.trim(), inIt ?? 0) : newAccount(name.trim(), way === 'out' ? balance + amount : balance - amount, moment);
+      const when = pile.get()?.until ?? now();
+      // This one is written the way it was shown, whatever would be read out of it.
+      const said: Reading = { ...shown, way, amount, balance };
+      const start = startOf(said, when);
+      const fresh = isNew ? newAccount(name.trim(), start?.opening ?? inIt ?? 0, start?.openedAt) : null;
       const { brand, mark, frame } = shown;
       const word = at.balance === null ? null : wordBefore(text, shown.spots[at.balance]!);
       const account = fresh?.id ?? accountId;
@@ -224,13 +227,15 @@ function Ask({ asked: { key: id, text, reading, shop }, left, work }: { asked: A
       const old = data.feeds.find((f) => f.accountId === account && f.frame === frame && f.mark === (mark ?? undefined));
       const ways = [...shape.ways, ...(old?.shape?.ways ?? []).filter((w) => w.words !== shape.ways[0]?.words)];
       const feed = newFeed({ accountId: account, frame, shape: { ...shape, ways }, ...(brand ? { brand } : {}), ...(mark ? { mark } : {}), ...(word ? { word } : {}) }, old);
-      // This one is written the way it was shown, whatever would be read out of it.
-      const { add, change: changed } = entriesOf([{ key: id, text, reading: { ...shown, way, amount, balance }, feed, ...(shop ? { shop } : {}) }], allTxns(), when, data.categories);
-      const early = fresh && balance === null;
-      await recordSms(early ? add.map((t) => ({ ...t, early: true as const })) : add, changed, fresh ? [fresh, feed] : [feed]);
+      const { add, change: changed } = entriesOf([{ key: id, text, reading: said, feed, ...(shop ? { shop } : {}) }], allTxns(), when, data.categories);
+      /** What is in the new account was typed in just now, and knows of every message there is. */
+      const typed = fresh !== null && !start;
+      await recordSms(typed ? add.map((t) => ({ ...t, early: true as const })) : add, changed, fresh ? [fresh, feed] : [feed]);
       // Closed in the meantime: this one is saved, and the others can be pasted again.
       const rest = pile.get();
-      if (rest) await take(rest.text, { written: rest.written + 1, ids: [...rest.ids, ...add.map((t) => t.id)], joined: rest.joined ?? (data.feeds.length ? undefined : account) });
+      if (rest) await take(rest.text, {
+        written: rest.written + 1, ids: [...rest.ids, ...add.map((t) => t.id)], joined: rest.joined ?? (data.feeds.length ? undefined : account), until: rest.until ?? (typed ? sooner(when, '') : undefined),
+      });
     });
   };
   const skip = (): void => work(async () => {
@@ -339,7 +344,7 @@ export function JoinedSheet({ id, first }: { id: string; first: readonly string[
 
 /* ---- What is connected ---- */
 
-const itemsOf = (data: Data, accountId: string): Txn[] => data.txns.filter((t) => t.sms?.length && (t.accountId === accountId || t.toId === accountId));
+const itemsOf = (data: Data, accountId: string): Txn[] => cameFrom(accountId, data.txns).filter((t) => t.sms?.length);
 
 export function FeedSheet({ id }: { id: string }) {
   const data = useData();
@@ -351,8 +356,9 @@ export function FeedSheet({ id }: { id: string }) {
   const others = data.accounts.filter((a) => a.active && a.id !== id && a.id !== CASH_ID);
   type Both = Feed | Txn;
   const move = (to: Account): void => {
-    // A move between these two accounts already has the other one on its other side.
-    const mine: Both[] = [...feeds, ...items.filter((t) => t.kind !== 'move' || (t.accountId !== to.id && t.toId !== to.id))];
+    // Also what was thrown away: at the bank it still moved the money. A move between these two already has the other one on its other side.
+    const txns = allTxns();
+    const mine: Both[] = [...feeds, ...cameFrom(id, txns.filter((t) => t.kind !== 'move' || (t.accountId !== to.id && t.toId !== to.id)))];
     const to2 = (r: Both, account: string): Partial<Both> => (r.type === 'txn' && r.toId === id ? { toId: account } : { accountId: account });
     closeSheet();
     void change<Both>(...mine.map((r): [Both, Partial<Both>] => [r, to2(r, to.id)])).then(() =>

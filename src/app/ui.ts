@@ -32,6 +32,10 @@ export interface CostDraft {
   accountId?: string;
   day?: Day;
   time?: string;
+  /** The user chose that hour. */
+  timed?: boolean;
+  /** It was before the balance was typed in. */
+  early?: boolean;
   note?: string;
 }
 

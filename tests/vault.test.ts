@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, test } from 'vitest';
 import type { Rec, Txn } from '../src/core/model.ts';
-import { clearAll, type Disk, openDb, readLocal, readRows, writeAll } from '../src/vault/db.ts';
+import { clearAll, type Disk, openDb, patchLocal, readLocal, readRows, writeAll } from '../src/vault/db.ts';
 import { changePass, createVault, hasVault, loadRecords, openVault, saveRecords, WrongPass } from '../src/vault/vault.ts';
 
 const txn = (id: string, extra: Partial<Txn> = {}): Txn => ({
@@ -32,6 +32,15 @@ describe('storage of the device', () => {
     const cannotBeStored = (() => 0) as unknown as Uint8Array<ArrayBuffer>;
     await expect(writeAll(db, [['a', new Uint8Array([2])], ['b', cannotBeStored]])).rejects.toBeTruthy();
     expect(await readRows(db)).toEqual([['a', new Uint8Array([1])]]);
+  });
+
+  test('two windows that change different choices do not undo each other', async () => {
+    const other = await openDb(db.name);
+    await writeAll(db, [], { prefs: { veil: false, lockAfter: 5 } });
+    await Promise.all([patchLocal(db, 'prefs', { veil: true }), patchLocal(other, 'prefs', { lastBackup: 7 }), patchLocal(db, 'prefs', { lockAfter: 1 })]);
+    expect((await readLocal(db)).prefs).toEqual({ veil: true, lockAfter: 1, lastBackup: 7 });
+    await patchLocal(db, 'fresh', { a: 1 });
+    expect((await readLocal(db)).fresh).toEqual({ a: 1 });
   });
 
   test('clearing leaves nothing behind', async () => {

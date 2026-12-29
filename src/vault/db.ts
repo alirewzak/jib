@@ -79,6 +79,15 @@ export const writeAll = (disk: Disk, rows: [string, Bytes | undefined][], local:
     return () => undefined;
   });
 
+/** Changes some fields of one thing of this device. What another window has written into the others stays. */
+export const patchLocal = (disk: Disk, key: string, patch: object): Promise<void> =>
+  run(disk, 'readwrite', (t) => {
+    const store = t.objectStore('local');
+    const found = store.get(key);
+    found.onsuccess = () => void store.put({ ...(found.result as object | undefined), ...patch }, key);
+    return () => undefined;
+  });
+
 export const clearAll = (disk: Disk): Promise<void> =>
   run(disk, 'readwrite', (t) => {
     for (const store of STORES) t.objectStore(store).clear();
