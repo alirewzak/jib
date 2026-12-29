@@ -1078,6 +1078,15 @@ describe('the bank and the app side by side', () => {
     }
     expect(toldOf(account, [...list, txn({ amount: 200_000, time: '18:00' })])).toMatchObject({ bank: 6_700_000, book: 7 * M });
   });
+  test('several things written down after the last message explain what is missing together', () => {
+    // No message came of two purchases, or one that did was divided into three.
+    const last = came('a', { amount: M, time: '10:00', left: 8_200_000 });
+    const later = [txn({ amount: 500_000, time: '18:00' }), txn({ amount: 70_000, time: '18:01' }), txn({ amount: 300_000, time: '18:02' })];
+    expect(toldOf(account, [last, later[0]!])).toMatchObject({ bank: 8_200_000, book: 9 * M });
+    expect(toldOf(account, [last, ...later])).toMatchObject({ bank: 8_200_000, book: 8_200_000 });
+    expect(toldOf(account, [last, ...later, txn({ kind: 'in', source: 'gift', amount: 900_000, time: '19:00' })])).toMatchObject({ bank: 8_200_000, book: 8_200_000 });
+    expect(toldOf(account, [came('a', { amount: M, time: '10:00', left: 8_300_000 }), ...later])).toMatchObject({ bank: 8_300_000, book: 9 * M });
+  });
   test('a number that the user typed counts as well', () => {
     const own = txn({ kind: 'in', source: 'other', amount: 40_000, time: '13:00', left: 9_040_000 });
     expect(toldOf(account, [came('a', { amount: M, time: '12:00', left: 9_040_000 }), own])).toMatchObject({ bank: 9_040_000, book: 9_040_000, day: DAY, time: '13:00' });

@@ -1,25 +1,32 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { fa } from '../core/digits.ts';
-import { sinceOpened, unnamed } from '../core/ledger.ts';
+import { unnamed } from '../core/ledger.ts';
 import { type Group, ME, MISC_ID, type Person, type Shared, type Txn } from '../core/model.ts';
 import { type Rial, short, toman } from '../core/money.ts';
-import { dayLabel, now } from '../core/shamsi.ts';
+import { dayLabel, type Moment, now } from '../core/shamsi.ts';
 import { namesIn, payments, personFor, splitCost, standings, usualGroup, usualPayer } from '../core/split.ts';
+import { hasHour, hourFor, typedLater } from '../core/typed.ts';
 import { Info } from './info.tsx';
 import { AmountZone, calledOf, Chip, Icon, Kinds, nameOf, Patch, type Tile, Tiles, usableTiles } from './parts.tsx';
 import { type Amounts, Head, OwnAmounts, People } from './people.tsx';
-import { AccountPick, BeforeStart, DayPick } from './picks.tsx';
+import { AccountPick, DayPick, StaysSame } from './picks.tsx';
 import { newsOf, removeTxn, sayRecorded } from './record.ts';
 import { CATEGORY_ICONS, type IconName } from './shapes.ts';
 import { Sheet, useChanged } from './sheet.tsx';
 import { addGroup, addTxn, change, type Data, dataOf, getState, useData, useStore } from './store.ts';
-import { closeSheet, type CostStart, go, openSheet, say, type SheetState, useSave } from './ui.ts';
+import { closeSheet, type CostDraft, type CostStart, go, openSheet, say, type SheetState, useSave } from './ui.ts';
 
 /** Stands beside the categories: something that several people share. */
 export const SPLIT: Tile = { id: 'split', name: 'دُنگی', icon: 'pizza' };
 
 /** The sheet for a shared cost. As long as there is nobody to share it with, they are asked for first. */
 export const splitUp = (data: Data, cost: CostStart): SheetState => (data.groups.some((g) => !g.done) ? { kind: 'cost', ...cost } : { kind: 'group', cost });
+
+/** Whether something was typed on the way here that is not saved yet. */
+const saysMore = (draft: CostDraft | undefined, old: Txn | undefined): boolean => Boolean(draft && (old
+  ? draft.amount !== old.amount || draft.accountId !== old.accountId || draft.day !== old.day || (draft.timed && draft.time !== old.time)
+    || draft.note !== (old.note ?? '') || Boolean(draft.back) !== (old.kind === 'in')
+  : draft.amount || draft.note));
 
 const sum = (amounts: Amounts, of: readonly string[] = Object.keys(amounts)): Rial => of.reduce((all, id) => all + (amounts[id] ?? 0), 0);
 const noZeros = (amounts: Amounts): Record<string, Rial> => Object.fromEntries(Object.entries(amounts).filter(([, amount]) => amount));
@@ -102,8 +109,9 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const [amount, setAmount] = useState<Rial>(draft?.amount || (was ? sum(was.paid) : old?.amount ?? 0));
   const [accountId, setAccountId] = useState((draft?.accountId || old?.accountId || (active.find((a) => a.id === lastAccount) ?? active[0])?.id) ?? '');
   const [day, setDay] = useState(draft?.day ?? old?.day ?? today);
-  const [time, setTime] = useState(draft?.time ?? old?.time ?? now().time);
-  const [timed, setTimed] = useState(Boolean(old || draft?.timed));
+  const [timed, setTimed] = useState(Boolean(draft ? draft.timed : old && hasHour(old)));
+  /** As long as nobody has said an hour, this one only stands in the field. */
+  const [time, setTime] = useState(() => (timed ? draft?.time ?? old!.time : day === today ? now().time : '12:00'));
   const [note, setNote] = useState(draft?.note ?? old?.note ?? '');
   const [category, setCategory] = useState(old?.categoryId);
   const categoryId = category ?? usualCategory(data, items);
@@ -112,7 +120,8 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const [asked, setAsked] = useState(0);
   const saving = useSave();
   const field = useRef<HTMLInputElement>(null);
-  const changed = useChanged(group.id, who, pay, back, amount, accountId, day, time, note.trim(), category);
+  const [brought] = useState(() => saysMore(draft, old));
+  const changed = useChanged(group.id, who, pay, back, amount, accountId, day, time, note.trim(), category) || brought;
 
   /** When everyone has an own amount, nobody has to add them up. */
   const added = !back && who.own && who.among.every((p) => who.parts[p]) ? sum(who.parts, who.among) : 0;
@@ -125,6 +134,14 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
   const opened = fromMe || toMe ? data.accounts.find((a) => a.id === accountId) : undefined;
   /** The user has said that it was before the balance was typed in. */
   const early = (draft ? draft.early : old?.early) && opened?.openedAt.startsWith(day) ? true : undefined;
+  const kind = toMe ? 'in' : 'out';
+  /** What went out of the user's own pocket, or into it. */
+  const mine = back ? (fromMe || toMe ? total : 0) : paid?.[ME] ?? 0;
+  /** When it was. As long as nobody has said the hour, it is worked out from what is known about that day. */
+  const when: Moment = { day, time: timed || early ? time : old?.day === day ? old.time : hourFor({ kind, accountId, amount: mine }, day, now(), opened ? [opened] : [], data.typed) };
+  const where = { kind, amount: mine, accountId: mine ? accountId : '', ...when, early } as const;
+  /** What the bank said was left holds only for that account at that moment. */
+  const elsewhere = old && (['kind', 'accountId', 'day', 'time'] as const).some((key) => old[key] !== where[key]) ? { left: undefined } : {};
 
   const save = (): void => {
     if (!total) field.current!.focus({ preventScroll: true });
@@ -132,12 +149,8 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
     const shared: Shared = back
       ? { group: group.id, paid: { [pay.from]: total }, parts: { [pay.to]: total }, back: true }
       : { group: group.id, paid: noZeros(paid!), parts: noZeros(parts!) };
-    const kind = toMe ? 'in' : 'out';
-    const mine = toMe ? total : shared.paid[ME] ?? 0;
-    const account = mine ? accountId : '';
     const fields = {
-      shared, kind, amount: mine, accountId: account, day, time: timed || early ? time : sinceOpened(day, time, [opened]), early,
-      note: back ? undefined : note.trim() || undefined, categoryId: back ? undefined : categoryId, source: undefined,
+      ...where, shared, note: back ? undefined : note.trim() || undefined, categoryId: back ? undefined : categoryId, source: undefined,
       // Money that was only moved between the own accounts has these, and it may turn out to have been for others.
       toId: undefined, fee: undefined, toLeft: undefined, toAt: undefined,
     } as const;
@@ -147,9 +160,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
       : own ? `ثبت شد؛ سهمِ تو ${short(own)} تومان` : mine ? 'ثبت شد؛ همه‌اش را از بقیه می‌گیری' : 'ثبت شد';
     saving(async () => {
       if (old) {
-        // What the bank said was left holds only for that account at that moment.
-        const elsewhere = old.kind !== kind || old.accountId !== account || old.day !== day || old.time !== time;
-        await change<Txn>([old, { ...fields, ...(elsewhere ? { left: undefined } : {}) }]);
+        await change<Txn>([old, { ...fields, ...elsewhere }]);
         const { txns } = dataOf(getState().records);
         const rest = naming && unnamed(txns).length;
         if (rest) return () => openSheet({ kind: 'name', first: naming });
@@ -162,9 +173,9 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
       sayRecorded(t, news?.warn ? news.text : text, news?.warn);
     });
   };
-  /** Not shared after all: it was all for the user. */
+  /** Not shared after all: it was all for the user. What was changed in the sheet meanwhile holds for it, too. */
   const alone = (): void => saving(async () => {
-    await change<Txn>([old!, { shared: undefined }]);
+    await change<Txn>([old!, { shared: undefined, ...(mine ? { ...where, ...elsewhere } : {}), ...(back ? {} : { note: note.trim() || undefined, categoryId: category }) }]);
     say('از دُنگی بیرون آمد؛ حالا یک موردِ معمولی است');
   });
 
@@ -205,7 +216,7 @@ function Cost({ first, id, draft, naming }: { first: Group } & CostStart) {
         {(fromMe || toMe) && chip('from', 'wallet', nameOf(data.accounts, accountId), toMe ? 'به حسابِ' : 'از حسابِ')}
         {chip('day', 'calendar', `${dayLabel(day, today)}${early ? '، قبل از شروع' : timed ? `، ${fa(time)}` : ''}`, 'زمان')}
       </div>
-      {!early && <BeforeStart account={opened} day={day} time={timed ? time : null} />}
+      {!early && opened && <StaysSame account={opened} at={when} typed={typedLater({ id: old?.id ?? '', ...where, accountId, ...(old ? { createdAt: old.createdAt, sms: old.sms } : {}) }, accountId, data.typed)} />}
       <div className="panel">
         {panel === 'group' && (
           <div className="choices">
@@ -290,7 +301,8 @@ export function GroupSheet({ id, cost }: { id?: string | undefined; cost?: CostS
   const [done, setDone] = useState(Boolean(old?.done));
   const [asked, setAsked] = useState(0);
   const saving = useSave();
-  const changed = useChanged(name.trim(), icon, list.map((r) => [r.id, r.name.trim()]).filter(([, n]) => n), done);
+  const [brought] = useState(() => saysMore(cost?.draft, data.txns.find((t) => t.id === cost?.id)));
+  const changed = useChanged(name.trim(), icon, list.map((r) => [r.id, r.name.trim()]).filter(([, n]) => n), done) || brought;
 
   const box = useRef<HTMLUListElement>(null);
   /** The row that is typed in next. */

@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import type { Account, Category, Feed, Group, Rec, Txn } from '../core/model.ts';
 import { CASH_ID, DEFAULT_CATEGORIES, ME } from '../core/model.ts';
-import { merge, touch } from '../core/merge.ts';
+import { merge, settle, touch } from '../core/merge.ts';
 import type { Rial } from '../core/money.ts';
-import { type Day, now } from '../core/shamsi.ts';
+import { type Day, type Moment, now } from '../core/shamsi.ts';
 import type { NewTxn } from '../core/sms.ts';
+import { GAP_NOTE, isTyped, leftAfter } from '../core/typed.ts';
 import { clearAll, type Disk, openDb, patchLocal, readLocal, readOne } from '../vault/db.ts';
 import { addFace, hasFace, openWithFace, removeFace } from '../vault/face.ts';
 import {
@@ -75,6 +76,8 @@ export interface Data {
   groups: Group[];
   /** Everything that belongs to a group. */
   shared: Txn[];
+  /** Every balance that somebody typed in, also those that are put away because nothing is missing any more. */
+  typed: Txn[];
 }
 
 const views = new WeakMap<ReadonlyMap<string, Rec>, Data>();
@@ -91,6 +94,7 @@ export function dataOf(records: ReadonlyMap<string, Rec>): Data {
       feeds: live.filter((r) => r.type === 'feed'),
       groups: live.filter((r) => r.type === 'group').sort((a, b) => b.createdAt - a.createdAt),
       shared: txns.filter((t) => t.shared),
+      typed: [...records.values()].filter((r) => r.type === 'txn').filter(isTyped),
     };
     views.set(records, data);
   }
@@ -110,6 +114,14 @@ const device = (): string => vault?.device ?? 'sample';
 export const noteKey = (): CryptoKey | null => vault?.key ?? null;
 const newId = (): string => crypto.randomUUID();
 
+/** Records with some more of them, and with what follows from those: two windows may have written something at the same moment. */
+function withAll(records: ReadonlyMap<string, Rec>, more: readonly Rec[]): Map<string, Rec> {
+  const all = new Map(records);
+  for (const r of more) all.set(r.id, r);
+  for (const r of settle(all.values())) all.set(r.id, r);
+  return all;
+}
+
 /** How many times this window has written something. */
 let written = 0;
 
@@ -121,7 +133,7 @@ async function load(): Promise<void> {
   if (vault !== own) return;
   // This window has written in the meantime, and what was read does not know of it.
   if (written !== before) return load();
-  set({ records: new Map(records.map((r) => [r.id, r])), broken, phase: 'open' });
+  set({ records: withAll(new Map(), records), broken, phase: 'open' });
 }
 
 export async function boot(): Promise<void> {
@@ -139,7 +151,10 @@ export async function boot(): Promise<void> {
 }
 
 /** Puts records on the disk first and on the screen after, so the screen never shows something that was not saved. */
-async function save(records: Rec[]): Promise<void> {
+async function save(changed: Rec[]): Promise<void> {
+  const all = withAll(state.records, changed);
+  const ids = new Set([...changed.map((r) => r.id), ...[...all.values()].filter((r) => r !== state.records.get(r.id)).map((r) => r.id)]);
+  const records = [...ids].map((id) => all.get(id)!);
   if (!state.sample) {
     if (!vault) throw new Error('locked');
     try {
@@ -151,9 +166,7 @@ async function save(records: Rec[]): Promise<void> {
     channel.postMessage('changed');
   }
   written++;
-  const next = new Map(state.records);
-  for (const r of records) next.set(r.id, r);
-  set({ records: next });
+  set({ records: withAll(state.records, records) });
 }
 
 const stamp = (): { id: string; updatedAt: number; by: string } => ({ id: newId(), updatedAt: Date.now(), by: device() });
@@ -203,13 +216,25 @@ export async function change<R extends Rec>(...changes: [record: R, patch: Parti
   await save(changes.map(([record, patch]) => touch((state.records.get(record.id) as R | undefined) ?? record, patch, device())));
 }
 
-/** Changes an account, together with the items that explain what was missing in it. */
-export async function correctAccount(account: Account, patch: Partial<Account>, items: readonly Omit<Txn, 'type' | 'id' | 'updatedAt' | 'by' | 'createdAt'>[]): Promise<void> {
-  const at = Date.now();
-  await save([
-    touch((state.records.get(account.id) as Account | undefined) ?? account, patch, device()),
-    ...items.map((t, i): Txn => ({ ...t, ...stamp(), type: 'txn', createdAt: at + i })),
-  ]);
+/** Changes an account, together with what makes it agree with what is really in it: so much more or less was there, each at its moment. */
+export async function correctAccount(account: Account, patch: Partial<Account>, gaps: readonly { by: Rial; at: Moment }[]): Promise<void> {
+  const old = (state.records.get(account.id) as Account | undefined) ?? account;
+  const next = touch(old, patch, device());
+  const more = next.opening - old.opening;
+  const txns = [...state.records.values()].filter((r) => r.type === 'txn');
+  // When the first balance was a mistake, so was everything that was typed in since.
+  const along = more ? txns.filter((t) => t.accountId === next.id && isTyped(t)).map((t) => touch(t, { left: t.left! + more }, device())) : [];
+  const known = [...withAll(new Map(txns.map((t) => [t.id, t])), along).values()].filter((r) => r.type === 'txn');
+  const made: Txn[] = [];
+  for (const { by, at } of gaps) {
+    // It is the last word about this account, also when the clock was wrong before.
+    const typed = [...known, ...made].filter((t) => t.accountId === next.id && isTyped(t));
+    const [day, time] = [`${at.day} ${at.time}`, next.openedAt, ...typed.map((t) => `${t.day} ${t.time}`)].sort().at(-1)!.split(' ') as [Day, string];
+    const createdAt = Math.max(Date.now(), ...typed.map((t) => t.createdAt + 1));
+    const t: Txn = { ...stamp(), type: 'txn', kind: by < 0 ? 'out' : 'in', accountId: next.id, amount: Math.abs(by), day, time, note: GAP_NOTE, createdAt };
+    made.push({ ...t, left: leftAfter(next, [...known, ...made], t) });
+  }
+  await save([next, ...along, ...made]);
 }
 
 export async function setPrefs(patch: Partial<Prefs>): Promise<void> {

@@ -1,5 +1,6 @@
 import { CASH_ID, DEFAULT_CATEGORIES, type Past, type Person, type Rec, type Txn } from './model.ts';
 import { sameThings } from './sms.ts';
+import { settled } from './typed.ts';
 
 const KEEP = 5;
 
@@ -27,6 +28,12 @@ export function touch<R extends Rec>(record: R, changes: Partial<R>, by: string,
   for (const key of Object.keys(changes) as (keyof R)[]) if (changes[key] === undefined) delete next[key];
   next.past = pastOf(next, asPast(record), ...(record.past ?? []));
   return next;
+}
+
+/** What has to be written again among these, so that every balance that somebody typed in is still true. */
+export function settle(records: Iterable<Rec>): Txn[] {
+  const all = [...records];
+  return settled(all.filter((r) => r.type === 'account').filter((a) => !a.deleted), all.filter((r) => r.type === 'txn'));
 }
 
 const DEFAULTS: ReadonlySet<string> = new Set(DEFAULT_CATEGORIES.map((c) => c.id));
@@ -57,7 +64,8 @@ function toldTo(win: Rec, lose: Rec): Partial<Txn> | null {
   const same = win.kind === lose.kind && win.accountId === lose.accountId && win.toId === lose.toId && win.amount === lose.amount;
   if (!same || more.length <= own.length || !own.every((key) => more.includes(key))) return null;
   const { sms, day, time, toAt } = lose;
-  return { sms, day, time, toAt, left: win.left ?? lose.left, toLeft: win.toLeft ?? lose.toLeft } as Partial<Txn>;
+  // Without a message, what was left had only been typed in, and that was at another moment.
+  return { sms, day, time, toAt, left: own.length ? win.left ?? lose.left : lose.left, toLeft: win.toLeft ?? lose.toLeft } as Partial<Txn>;
 }
 
 const sameHistory = (a: Rec, b: Rec): boolean =>
@@ -138,6 +146,7 @@ export function merge(mine: readonly Rec[], theirs: readonly Rec[]): Merged {
   }
   unite(records, mine, theirs);
   bringBack(records);
+  for (const t of settle(records.values())) records.set(t.id, t);
 
   let added = 0;
   let changed = 0;

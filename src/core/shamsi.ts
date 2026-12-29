@@ -63,10 +63,22 @@ const tehran = new Intl.DateTimeFormat('en-GB', {
 });
 
 /** The day and time in Tehran, whatever the device is set to. */
-export function now(at: Date = new Date()): { day: Day; time: string } {
+export function now(at: Date = new Date()): Moment {
   const p = Object.fromEntries(tehran.formatToParts(at).map((x) => [x.type, x.value]));
   const [y, m, d] = toShamsi(Number(p.year), Number(p.month), Number(p.day));
   return { day: `${y}-${pad(m)}-${pad(d)}`, time: `${p.hour}:${p.minute}` };
+}
+
+export interface Moment { day: Day; time: string }
+
+const FIRST_DAY = '1400-01-01';
+/** There are only so many days, and each of them is asked for thousands of times. */
+const minuteAt = new Map<Day, number>();
+/** Moments in a row of minutes, so that they can be compared. */
+export function minuteOf({ day, time }: Moment): number {
+  let start = minuteAt.get(day);
+  if (start === undefined) minuteAt.set(day, start = daysBetween(FIRST_DAY, day) * 1_440);
+  return start + Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 }
 
 export const monthOf = (day: Day): Month => day.slice(0, 7);
@@ -86,7 +98,7 @@ export const addDays = (day: Day, count: number): Day => dayFrom(numberOf(day) +
 export const daysBetween = (from: Day, to: Day): number => numberOf(to) - numberOf(from);
 
 /** One minute earlier, but not before `first`, which is written as `YYYY-MM-DD HH:mm`. */
-export function sooner({ day, time }: { day: Day; time: string }, first: string): { day: Day; time: string } {
+export function sooner({ day, time }: Moment, first: string): Moment {
   const minute = Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) - 1;
   const at = minute < 0 ? { day: addDays(day, -1), time: '23:59' } : { day, time: `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}` };
   return `${at.day} ${at.time}` < first ? { day, time } : at;

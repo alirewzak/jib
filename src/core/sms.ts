@@ -1,8 +1,9 @@
 import { en } from './digits.ts';
-import { isUnnamed, momentIn, sortNewest } from './ledger.ts';
+import { changeIn, isUnnamed, momentIn, sortNewest } from './ledger.ts';
 import { type Account, type Category, type Feed, MISC_ID, type Place, type Shape, type Txn } from './model.ts';
 import type { Rial } from './money.ts';
-import { addDays, type Day, daysBetween, monthLen, monthName, toShamsi } from './shamsi.ts';
+import { addDays, type Day, minuteOf, type Moment, monthLen, monthName, toShamsi } from './shamsi.ts';
+import { isTyped, partsOf } from './typed.ts';
 
 /*
   Every bank writes its messages in its own way, so nothing here is made for one of them. A message is read as numbers with
@@ -780,16 +781,6 @@ export function sortOut(text: string, { feeds, txns, skipped, today }: {
 
 export type NewTxn = Omit<Txn, 'type' | 'updatedAt' | 'by' | 'createdAt'>;
 
-interface Moment { day: Day; time: string }
-
-const FIRST_DAY = '1400-01-01';
-/** There are only so many days, and each of them is asked for thousands of times. */
-const minuteAt = new Map<Day, number>();
-function minuteOf({ day, time }: Moment): number {
-  let start = minuteAt.get(day);
-  if (start === undefined) minuteAt.set(day, start = daysBetween(FIRST_DAY, day) * 1_440);
-  return start + Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
-}
 const apart = (a: Moment, b: Moment): number => Math.abs(minuteOf(a) - minuteOf(b));
 
 /** Those from place `i` on that are no later than this minute, in a list that is in the order of time. */
@@ -891,25 +882,34 @@ function walk<T extends NewTxn & { createdAt?: number }>(id: string, items: read
   // In one minute: first the messages that tell no balance, because one without a time is put right before the next one.
   const quiet = (s: Step<T>): number => (s.told === undefined && s.item.sms?.length ? 0 : 1);
   const made = (s: Step<T>): number => s.item.createdAt ?? Number.MAX_SAFE_INTEGER;
-  const steps = own.filter((t) => fees.get(hiddenIn(t)) !== t).map((item): Step<T> => {
+  const stepOf = (item: T): Step<T> => {
     const from = item.accountId === id;
     const [day, time] = momentIn(item, id).split(' ') as [Day, string];
     const fee = from ? fees.get(item.sms?.[0] ?? '') : undefined;
-    const by = from && item.kind !== 'in' ? -item.amount - (item.kind === 'move' ? item.fee ?? 0 : 0) : item.amount;
-    return { item, at: { day, time }, fee, minute: minuteOf({ day, time }), by: by - (fee?.amount ?? 0), told: from ? item.left : item.toLeft, gap: null };
-  }).sort((a, b) => a.minute - b.minute || quiet(a) - quiet(b) || made(a) - made(b));
+    const told = item.sms?.length || isTyped(item) ? (from ? item.left : item.toLeft) : undefined;
+    return { item, at: { day, time }, fee, minute: minuteOf({ day, time }), by: changeIn(item, id) - (fee?.amount ?? 0), told, gap: null };
+  };
 
+  const all: Step<T>[] = [];
   let left: Rial | null = null;
-  for (let i = 0; i < steps.length; i++) {
-    const step: Step<T> = nextOf(steps, i, left);
-    if (step !== steps[i]) {
-      steps.splice(steps.indexOf(step, i), 1);
-      steps.splice(i, 0, step);
+  // Nothing goes past a number that somebody typed in. What was missing until then is in that item, whatever it was.
+  for (const { items: between, typed } of partsOf(id, own.filter((t) => fees.get(hiddenIn(t)) !== t))) {
+    const steps = between.map(stepOf).sort((a, b) => a.minute - b.minute || quiet(a) - quiet(b) || made(a) - made(b));
+    for (let i = 0; i < steps.length; i++) {
+      const step: Step<T> = nextOf(steps, i, left);
+      if (step !== steps[i]) {
+        steps.splice(steps.indexOf(step, i), 1);
+        steps.splice(i, 0, step);
+      }
+      step.gap = gapOf(step, left);
+      left = step.told ?? (left === null ? null : left + step.by);
     }
-    step.gap = gapOf(step, left);
-    left = step.told ?? (left === null ? null : left + step.by);
+    for (const step of steps) all.push(step);
+    if (!typed) continue;
+    all.push(stepOf(typed));
+    left = typed.left!;
   }
-  return steps;
+  return all;
 }
 
 export interface Told extends Moment {
@@ -919,12 +919,17 @@ export interface Told extends Moment {
   since: Moment;
 }
 
+/** So many of the latest are tried. Among more of them some would fit by chance. */
+const TRIED = 12;
+/** Whether some of these make up the whole difference. */
+const makeUp = (gap: Rial, of: readonly Rial[]): boolean => of.some((x, i) => x === gap || makeUp(gap - x, of.slice(i + 1)));
+
 /** What the bank said last about an account, and what the app had right after the same item. */
 export function toldOf(account: Account, txns: Iterable<Txn>): Told | null {
   let book = account.opening;
   let told: Told | null = null;
   let after: Rial[] = [];
-  for (const { item: { early, sms }, at: { day, time }, by, told: bank } of walk(account.id, [...txns].filter((t) => !t.deleted))) {
+  for (const { item: { early, sms }, at: { day, time }, by, told: bank } of walk(account.id, [...txns].filter((t) => !t.deleted || isTyped(t)))) {
     // Counted the same way as the balance that the app shows.
     if (`${day} ${time}` < account.openedAt) continue;
     if (!early) book += by;
@@ -936,8 +941,9 @@ export function toldOf(account: Account, txns: Iterable<Txn>): Told | null {
     told = { bank, book, day, time, since };
     after = [];
   }
-  // What the user wrote to make the numbers equal stands behind the last message, when that one is right without it.
-  return told && after.includes(told.bank - told.book) ? { ...told, book: told.bank } : told;
+  // What was missing stands behind the last message when it was written down later: in one piece or in several, and the same when
+  // one item of the bank was divided. A difference that is not told is told by the next message; a false one would lead to a mistake.
+  return told && makeUp(told.bank - told.book, after.slice(-TRIED)) ? { ...told, book: told.bank } : told;
 }
 
 /* ---- From messages to items ---- */
@@ -1028,7 +1034,8 @@ function handOut(live: readonly Txn[], nameFor: (h: Half) => Partial<Txn>) {
     used.add(`${t.id} ${h.kind}`);
     change(t, {
       sms: arrived ? [...keys, h.key] : [h.key, ...keys],
-      ...(h.left === undefined ? {} : arrived ? { toLeft: h.left } : { left: h.left }),
+      // Without a message, what was left had only been typed in, and that was at another moment.
+      ...(h.left !== undefined ? (arrived ? { toLeft: h.left } : { left: h.left }) : keys.length || now.left === undefined ? {} : { left: undefined }),
       ...(knows ? { day: h.day, time: h.time } : {}),
       ...(toAt ? { toAt } : knows && now.toAt === moment ? { toAt: undefined } : {}),
       ...(t.kind === 'move' && h.kind === 'out' && !t.fee && h.amount > t.amount ? { fee: h.amount - t.amount, categoryId: MISC_ID } : {}),
@@ -1041,7 +1048,8 @@ function handOut(live: readonly Txn[], nameFor: (h: Half) => Partial<Txn>) {
   const put = (map: Map<number, Txn[]>, key: number, t: Txn): void => void (map.get(key)?.push(t) ?? map.set(key, [t]));
   const stepOf = (amount: Rial): number => Math.floor(amount / HIGHEST_FEE);
   for (const t of live) {
-    if (t.kind !== 'move' ? t.sms?.length : (t.sms?.length ?? 0) > 1) continue;
+    // A difference that nobody has explained is not one thing. It gets smaller by what the message tells.
+    if ((t.kind !== 'move' ? t.sms?.length : (t.sms?.length ?? 0) > 1) || (isTyped(t) && isUnnamed(t))) continue;
     for (const amount of new Set([t.amount, t.amount + (t.fee ?? 0)])) put(byAmount, amount, t);
     if (t.kind === 'move' && !t.fee) put(feeless, stepOf(t.amount), t);
   }
@@ -1119,7 +1127,7 @@ export function entriesOf(fresh: readonly Found[], txns: readonly Txn[], at: Mom
   const before = new Map(txns.map((t) => [t.id, t]));
   const isNew = new Set([...changes.keys(), ...add.map((t) => t.id)]);
   // The user may have deleted an item, but at the bank its message still moved the money.
-  const all: NewTxn[] = [...txns.filter((t) => !t.deleted || t.sms?.length).map((t) => ({ ...t, ...changes.get(t.id)?.[1] })), ...add];
+  const all: NewTxn[] = [...txns.filter((t) => !t.deleted || t.sms?.length || isTyped(t)).map((t) => ({ ...t, ...changes.get(t.id)?.[1] })), ...add];
   for (const id of new Set(all.filter((t) => isNew.has(t.id)).map((t) => t.accountId))) {
     const steps = walk(id, all);
     steps.forEach((step, i) => {

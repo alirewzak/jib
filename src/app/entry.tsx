@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react';
 import { fa } from '../core/digits.ts';
-import { frequent, guessFor, sinceOpened, unnamed } from '../core/ledger.ts';
+import { type Frequent, frequent, guessFor, unnamed } from '../core/ledger.ts';
 import { type Account, ME, MISC_ID, type Source, SOURCES, type Txn } from '../core/model.ts';
 import { type Rial, short, toman } from '../core/money.ts';
-import { type Day, dayLabel, now } from '../core/shamsi.ts';
+import { type Day, dayLabel, type Moment, now } from '../core/shamsi.ts';
+import { hasHour, hourFor, isTyped, typedLater } from '../core/typed.ts';
 import { SPLIT, splitUp } from './cost.tsx';
 import { Info } from './info.tsx';
 import { Jib } from './mascot.tsx';
 import { AmountZone, Chip, Icon, Kinds, Money, nameOf, Patch, Tiles, type Tile, TomanField, usableTiles } from './parts.tsx';
-import { AccountPick, BeforeStart, DayPick } from './picks.tsx';
+import { AccountPick, DayPick, StaysSame } from './picks.tsx';
 import { recordTxn, removeTxn } from './record.ts';
 import { Sheet, useChanged } from './sheet.tsx';
 import { change, type Data, useData, useStore } from './store.ts';
@@ -34,10 +35,13 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   const [amount, setAmount] = useState<Rial>(old?.amount ?? 0);
   const [fee, setFee] = useState<Rial | null>(old?.fee ?? null);
   const [accountId, setAccountId] = useState(old?.accountId ?? (active.find((a) => a.id === lastAccount) ?? active[0])?.id ?? '');
+  /** Whether that is what the user said, or only what the app begins with. */
+  const [chosen, setChosen] = useState(false);
   const [toId, setToId] = useState(old?.toId ?? active.find((a) => a.id !== accountId)?.id ?? '');
   const [day, setDay] = useState(old?.day ?? onDay ?? today);
-  const [time, setTime] = useState(old?.time ?? (onDay && onDay !== today ? '12:00' : now().time));
-  const [timed, setTimed] = useState(Boolean(old));
+  const [timed, setTimed] = useState(Boolean(old && hasHour(old)));
+  /** As long as nobody has said an hour, this one only stands in the field. */
+  const [time, setTime] = useState(() => (timed ? old!.time : day === today ? now().time : '12:00'));
   const [note, setNote] = useState(old?.note ?? '');
   const [early, setEarly] = useState(Boolean(old?.early));
   const [categoryId, setCategoryId] = useState(old?.categoryId);
@@ -62,24 +66,23 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   const onFirstDay = kind !== 'move' && Boolean(account(accountId)?.openedAt.startsWith(day));
   /** On the first day itself only the user knows whether it was before the balance was typed in. */
   const before = early && onFirstDay;
-  /** When it was, for these accounts. As long as nobody chose the hour, the clock says nothing about another day. */
-  const at = (...of: string[]): Pick<Txn, 'day' | 'time'> => ({ day, time: timed || before ? time : sinceOpened(day, time, of.map(account)) });
+  /** When it was. As long as nobody has said the hour, it is worked out from what is known about that day. */
+  const momentOf = (t: Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'fee'>): Moment =>
+    ({ day, time: timed || before ? time : old?.day === day ? old.time : hourFor(t, day, now(), data.accounts, data.typed) });
   const save = (what: Partial<Txn>): void => {
     if (!amount) type();
     if (!amount || (kind === 'move' && accountId === toId) || (kind === 'in' && what.source === 'refund' && !what.categoryId)) return setAsked(asked + 1);
     const cost = kind === 'move' ? fee ?? 0 : 0;
-    const to = kind === 'move' ? toId : undefined;
-    // What the bank said was left holds only for that account at that moment.
-    const elsewhere = old && (old.kind !== kind || old.accountId !== accountId || old.toId !== to || old.day !== day || old.time !== time);
+    const main = { kind, accountId, amount, toId: kind === 'move' ? toId : undefined, fee: cost || undefined };
     const fields = {
-      kind, accountId, amount, ...at(accountId, to ?? ''),
-      toId: to,
-      fee: cost || undefined,
+      ...main, ...momentOf(main),
       note: note.trim() || undefined,
       early: before ? true as const : undefined,
       source: kind === 'in' ? what.source : undefined,
-      categoryId: kind === 'move' ? (cost ? MISC_ID : undefined) : what.categoryId || undefined,
+      categoryId: kind === 'move' ? (cost ? MISC_ID : undefined) : (kind === 'out' || what.source === 'refund') && what.categoryId || undefined,
     };
+    // What the bank said was left holds only for that account at that moment, and what somebody typed in for what was missing then.
+    const elsewhere = old && ((['kind', 'accountId', 'toId', 'day', 'time'] as const).some((key) => old[key] !== fields[key]) || (isTyped(old) && old.amount !== amount));
     saving(async () => {
       if (!old) return recordTxn(fields);
       await change<Txn>([old, { ...fields, ...(elsewhere ? { left: undefined, toLeft: undefined, toAt: undefined } : {}) }]);
@@ -93,6 +96,12 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
     if (!old && picked !== 'refund') save({ source: picked as Source });
   };
   const often = !old && kind === 'out' ? frequent(data.txns, today).filter((f) => active.some((a) => a.id === f.accountId)) : [];
+  /** What is bought again and again is paid from where it always was, unless the user has said something else in this sheet. */
+  const again = (f: Frequent): void => saving(() => {
+    const main = { kind: 'out' as const, amount: f.amount, accountId: chosen ? accountId : f.accountId };
+    return recordTxn({ ...main, ...momentOf(main), categoryId: f.categoryId, note: note.trim() || f.note, early: before && main.accountId === accountId ? true : undefined });
+  });
+  const when = momentOf({ kind, accountId, amount });
   const chip = (to: Panel, icon: string, text: string, label: string) => <Chip icon={icon} label={label} text={text} open={panel === to} onTap={() => setPanel(main ? to : 'none')} />;
   /** Several people share it. What was typed so far goes along. */
   const share = (): void => openSheet(splitUp(data, {
@@ -115,9 +124,9 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
         {main && !amount && !asked && often.length > 0 && (
           <div className="often">
             {often.map((f) => (
-              <button type="button" key={`${f.categoryId}${f.amount}${f.note}`} onClick={() => saving(() => recordTxn({ kind: 'out', ...at(f.accountId), early: before && f.accountId === accountId ? true : undefined, ...f }))}>
+              <button type="button" key={`${f.categoryId}${f.amount}${f.note}`} onClick={() => again(f)}>
                 <Patch icon={data.categories.find((c) => c.id === f.categoryId)?.icon ?? 'shapes'} size={14} />
-                {f.note ?? nameOf(data.categories, f.categoryId)}، {short(f.amount)}
+                {f.note ?? nameOf(data.categories, f.categoryId)}، {short(f.amount)}{!chosen && f.accountId !== accountId && ` از ${nameOf(data.accounts, f.accountId)}`}
               </button>
             ))}
           </div>
@@ -132,7 +141,9 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
           ? chip('fee', 'tag', fee ? `کارمزد ${toman(fee)}` : 'کارمزد', 'کارمزد')
           : chip('note', 'note', note.trim() || 'یادداشت', 'یادداشت')}
       </div>
-      {kind !== 'move' && !before && <BeforeStart account={account(accountId)} day={day} time={timed ? time : null} />}
+      {kind !== 'move' && !before && (
+        <StaysSame account={account(accountId)} at={when} typed={typedLater({ id: old?.id ?? '', kind, accountId, amount, ...when, ...(old ? { createdAt: old.createdAt, sms: old.sms } : {}) }, accountId, data.typed)} />
+      )}
       {kind === 'move' && asked > 0 && accountId === toId && <p className="hint warn">دو حسابِ متفاوت انتخاب کن.</p>}
 
       {main && !old && kind !== 'move' && <p className="ask-for">{kind === 'out' ? 'برای چی بود؟' : 'از کجا آمد؟'} یکی را بزن تا ثبت شود.</p>}
@@ -148,9 +159,15 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
       )}
 
       <div className="panel">
-        {panel === 'from' && <AccountPick data={data} picked={accountId} onPick={(a) => { setAccountId(a); back(); }} />}
+        {panel === 'from' && <AccountPick data={data} picked={accountId} onPick={(a) => { setAccountId(a); setChosen(true); back(); }} />}
         {panel === 'to' && <AccountPick data={data} picked={toId} onPick={(a) => { setToId(a); back(); }} />}
-        {panel === 'day' && <DayPick day={day} time={time} today={today} onPick={(d, t) => { setDay(d); setTime(t); if (t !== time) setTimed(true); if (d !== day) back(); }} />}
+        {panel === 'day' && <DayPick day={day} time={time} today={today} onPick={(d, t) => {
+          setDay(d);
+          setTime(t);
+          if (t !== time) setTimed(true);
+          // On the first day there is one more question, and it stands below.
+          if (d !== day && !(kind !== 'move' && account(accountId)?.openedAt.startsWith(d))) back();
+        }} />}
         {panel === 'day' && onFirstDay && (
           <label className="check"><input type="checkbox" checked={early} onChange={(e) => { setEarly(e.target.checked); back(); }} />
             <span>قبل از شروعِ برنامه بوده؛ پولِ حساب را عوض نکن</span></label>
@@ -168,7 +185,7 @@ export function EntrySheet({ id, day: onDay }: { id?: string | undefined; day?: 
   );
 }
 
-const placeOf = (accounts: Account[], t: Txn, today: Day): string => `${dayLabel(t.day, today)}، ${fa(t.time)}، ${nameOf(accounts, t.accountId)}`;
+const placeOf = (accounts: Account[], t: Txn, today: Day): string => [dayLabel(t.day, today), hasHour(t) && fa(t.time), nameOf(accounts, t.accountId)].filter(Boolean).join('، ');
 
 /** Asks about the unnamed items one after the other: those that have just come first, because they are still remembered. */
 export function NameSheet({ first = [] }: { first?: readonly string[] | undefined }) {
@@ -215,7 +232,7 @@ export function NameSheet({ first = [] }: { first?: readonly string[] | undefine
           <i>همین است</i>
         </button>
       )}
-      <Tiles items={t.kind === 'out' ? [...usableTiles(data), SPLIT] : backTiles(data, SOURCES.filter((s) => s.id !== 'refund'))} onPick={(picked) => {
+      <Tiles key={t.id} items={t.kind === 'out' ? [...usableTiles(data), SPLIT] : backTiles(data, SOURCES.filter((s) => s.id !== 'refund'))} onPick={(picked) => {
         if (picked === SPLIT.id) return openSheet(splitUp(data, { id: t.id, naming: first }));
         void answer(t.kind === 'out' ? { categoryId: picked } : { source: picked as Source });
       }} />

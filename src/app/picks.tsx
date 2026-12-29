@@ -3,7 +3,7 @@ import { fa } from '../core/digits.ts';
 import { balances } from '../core/ledger.ts';
 import type { Account } from '../core/model.ts';
 import { short } from '../core/money.ts';
-import { addDays, addMonths, type Day, dayLabel, monthLabel, monthOf } from '../core/shamsi.ts';
+import { addDays, addMonths, type Day, dayLabel, type Moment, monthLabel, monthOf } from '../core/shamsi.ts';
 import { Icon, MonthGrid, Secret } from './parts.tsx';
 import type { Data } from './store.ts';
 
@@ -20,12 +20,15 @@ export function AccountPick({ data, picked, onPick }: { data: Data; picked: stri
   );
 }
 
-/** Tells that something leaves the balance alone, because it was before that was typed in. `time` is null as long as nobody chose the hour. */
-export function BeforeStart({ account, day, time }: { account: Account | undefined; day: Day; time: string | null }) {
-  const opened = account?.openedAt ?? '';
-  const sameDay = opened.startsWith(day);
-  return (sameDay ? time !== null && `${day} ${time}` < opened : day < opened.slice(0, 10))
-    && <p className="hint">این {sameDay ? 'ساعت' : 'روز'} پیش از شروعِ برنامه است؛ در خرج‌ها می‌آید ولی پولِ حساب را عوض نمی‌کند.</p>;
+/** Tells that something leaves the balance alone: it was before the first one, or before the user typed in what was really there. */
+export function StaysSame({ account, at, typed }: { account: Account | undefined; at: Moment; typed: unknown }) {
+  const isEarly = Boolean(account && `${at.day} ${at.time}` < account.openedAt);
+  if (!isEarly && !typed) return null;
+  return (
+    <p className="hint">
+      {isEarly ? `این ${account!.openedAt.startsWith(at.day) ? 'ساعت' : 'روز'} پیش از شروعِ برنامه است` : 'بعد از این، موجودیِ واقعیِ حساب را خودت نوشته‌ای'}؛ در فهرست می‌آید ولی پولِ حساب را عوض نمی‌کند.
+    </p>
+  );
 }
 
 export function DayPick({ day, time, today, onPick }: { day: Day; time: string; today: Day; onPick: (day: Day, time: string) => void }) {

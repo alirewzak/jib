@@ -2,6 +2,7 @@ import { alertFor, budgetOf } from '../core/ledger.ts';
 import { SOURCES, type Txn } from '../core/model.ts';
 import { short } from '../core/money.ts';
 import { type Day, monthOf } from '../core/shamsi.ts';
+import { typedLater } from '../core/typed.ts';
 import { addTxn, change, type Data, dataOf, getState } from './store.ts';
 import { moved, say } from './ui.ts';
 
@@ -21,11 +22,16 @@ function iconOf(t: Txn): string {
   return (t.kind === 'in' && t.source !== 'refund' ? SOURCES.find((s) => s.id === t.source) : categories.find((c) => c.id === t.categoryId))?.icon ?? 'clock';
 }
 
+/** Whether there is more or less in the pocket because of it. Not when it is older than a balance that somebody typed in, or paid by somebody else. */
+function isFelt(t: Txn): boolean {
+  const { records } = getState();
+  const account = records.get(t.accountId);
+  return t.amount > 0 && !t.early && !(account?.type === 'account' && `${t.day} ${t.time}` < account.openedAt) && !typedLater(t, t.accountId, dataOf(records).typed);
+}
+
 /** Lets the pocket show what just happened to its money; `back` when the item was taken back. */
 export function showMoved(t: Txn, back = false): void {
-  const account = getState().records.get(t.accountId);
-  // Older than the first balance, a move, or paid by somebody else: the pocket holds as much as before.
-  if (!t.amount || t.kind === 'move' || t.early || (account?.type === 'account' && `${t.day} ${t.time}` < account.openedAt)) return;
+  if (t.kind === 'move' || !isFelt(t)) return;
   moved.set({ key: `${t.id}${Date.now()}`, way: (t.kind === 'in') === back ? 'out' : 'in', amount: t.amount, icon: iconOf(t) });
 }
 
@@ -48,6 +54,6 @@ export async function recordTxn(input: Parameters<typeof addTxn>[0]): Promise<vo
   const { records, today } = getState();
   const news = t.kind === 'out' && t.categoryId
     ? newsOf(dataOf(records), t.categoryId, t.day, today, t.amount)
-    : { text: t.kind === 'move' ? 'جابه‌جایی ثبت شد' : t.kind === 'in' ? `${short(t.amount)} تومان به پولت اضافه شد` : 'ثبت شد؛ بعداً اسمش را می‌پرسم', warn: false };
+    : { text: t.kind === 'move' ? 'جابه‌جایی ثبت شد' : t.kind === 'in' ? `${short(t.amount)} تومان ${isFelt(t) ? 'به پولت اضافه' : 'ثبت'} شد` : 'ثبت شد؛ بعداً اسمش را می‌پرسم', warn: false };
   sayRecorded(t, news.text, news.warn);
 }

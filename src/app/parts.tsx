@@ -4,6 +4,7 @@ import { TOO_FAST } from '../core/ledger.ts';
 import { type Account, type Category, type Group, ME, SOURCES, type Txn } from '../core/model.ts';
 import { retype, type Rial, short, toman, words } from '../core/money.ts';
 import { addDays, addMonths, type Day, dayLabel, type Month, monthLabel, monthLen, weekday } from '../core/shamsi.ts';
+import { hasHour } from '../core/typed.ts';
 import { hueOf } from './hues.ts';
 import { type IconName, SHAPES } from './shapes.ts';
 import { type Data, useStore } from './store.ts';
@@ -167,6 +168,9 @@ export const nameOf = (list: readonly (Account | Category)[], id: string | undef
 /** How the app calls somebody when it talks to the user. */
 export const calledOf = (group: Group | undefined, id: string | undefined): string => (id === ME ? 'تو' : group?.people.find((p) => p.id === id)?.name ?? '؟');
 
+/** Nobody is told an hour that nobody said. */
+const hourOf = (t: Txn, clock: boolean): string => (clock && hasHour(t) ? fa(t.time) : '');
+
 function describeShared(t: Txn, data: Data, clock: boolean): { title: string; sub: string; icon: string } {
   const { group: id, paid, parts, back } = t.shared!;
   const group = byId(data.groups, id);
@@ -174,8 +178,8 @@ function describeShared(t: Txn, data: Data, clock: boolean): { title: string; su
   const [from, ...more] = Object.keys(paid);
   const own = t.amount > 0 ? `${toman(t.amount)} دادی` : more.length ? 'بقیه دادند' : `${calledOf(group, from)} داد`;
   return back
-    ? { title: t.kind === 'in' ? `${calledOf(group, from)} پس داد` : `به ${calledOf(group, Object.keys(parts)[0])} دادی`, sub: [name, nameOf(data.accounts, t.accountId), clock ? fa(t.time) : ''].filter(Boolean).join('، '), icon: 'swap' }
-    : { title: t.note || name, sub: [t.note ? name : '', own, clock ? fa(t.time) : ''].filter(Boolean).join('، '), icon: group?.icon ?? 'pizza' };
+    ? { title: t.kind === 'in' ? `${calledOf(group, from)} پس داد` : `به ${calledOf(group, Object.keys(parts)[0])} دادی`, sub: [name, nameOf(data.accounts, t.accountId), hourOf(t, clock)].filter(Boolean).join('، '), icon: 'swap' }
+    : { title: t.note || name, sub: [t.note ? name : '', own, hourOf(t, clock)].filter(Boolean).join('، '), icon: group?.icon ?? 'pizza' };
 }
 
 /** What an item is worth to the user: of something that is shared only the own part, whoever paid. */
@@ -193,7 +197,7 @@ export function describe(t: Txn, data: Data, clock = true): { title: string; sub
         : byId(SOURCES, t.source) ?? { name: 'هنوز نگفته‌ای از کجا', icon: 'clock' }
       : byId(data.categories, t.categoryId) ?? { name: 'هنوز اسم ندارد', icon: 'clock' };
   const where = t.kind === 'move' ? ['جابه‌جایی', t.fee ? `کارمزد ${toman(t.fee)}` : ''] : [t.note ? kind.name : '', account];
-  return { title: t.note || kind.name, sub: [...where, clock ? fa(t.time) : ''].filter(Boolean).join('، '), icon: kind.icon };
+  return { title: t.note || kind.name, sub: [...where, hourOf(t, clock)].filter(Boolean).join('، '), icon: kind.icon };
 }
 
 /** One line of the receipt. With `today` it says the day, and then the clock would be too much. A fresh one is printed onto the paper. */

@@ -1004,11 +1004,15 @@ const scenarios = {
     await page.clock.runFor(21_000);
     await app.unlock();
     await page.locator('.purse').waitFor();
+    // On the day an account began, the hour can change what counts, so the panel with the hour stays open.
     const add = async (amount) => {
       await page.locator('.nav .add').click();
       await app.type(amount);
       await app.sheet.getByRole('button', { name: /^زمان/ }).click();
       await app.sheet.locator('.quick').getByRole('button', { name: 'دیروز', exact: true }).click();
+      await app.sheet.locator('input[type=time]').waitFor();
+      await page.waitForTimeout(400);
+      await app.sheet.getByRole('button', { name: /^زمان/ }).click();
       await app.sheet.locator('.day-pick').waitFor({ state: 'detached' });
     };
     await add('800000');

@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { balances, monthSum, spendingOf } from '../src/core/ledger.ts';
-import { checkCode, merge, touch } from '../src/core/merge.ts';
+import { checkCode, merge, settle, touch } from '../src/core/merge.ts';
 import { type Account, type Feed, type Group, ME, MISC_ID, type Rec, type Txn } from '../src/core/model.ts';
 import { addDays } from '../src/core/shamsi.ts';
 import { entriesOf, keyOf, learn, read, sortOut, toldOf } from '../src/core/sms.ts';
+import { GAP_NOTE, leftAfter } from '../src/core/typed.ts';
 
 // Two devices that both went on, and were brought together later. Every name and number here is made up.
 const TODAY = '1405-10-08';
@@ -151,6 +152,48 @@ describe('the same purchase, by hand on one device and by its message on the oth
   });
 });
 
+describe('a balance that somebody typed in on one device', () => {
+  const one = account('one');
+  /** There were 80 million on the evening of the fifth, and nobody knew why. */
+  const typed = (extra: Partial<Txn> = {}): Txn => txn('typed', 'laptop', 5, { left: 80_000_000, amount: 20_000_000, time: '19:00', note: GAP_NOTE, ...extra });
+  const join = (phone: Txn[], laptop: Txn[]) => {
+    const both = live(together([one, ...phone], [one, ...laptop]), 'txn');
+    return { now: balances([one], both).get('one'), both, gaps: both.filter((t) => t.note === GAP_NOTE).map((t) => (t.kind === 'in' ? t.amount : -t.amount)).sort((a, b) => a - b) };
+  };
+  const early = told('a', 9, { day: '1405-10-03', amount: 15_000_000, left: undefined as never });
+
+  test('while the other one read what had happened: nothing counts twice', () => {
+    expect(join([early], [typed()])).toMatchObject({ now: 80_000_000, gaps: [-5_000_000] });
+    expect(join([early, told('b', 9, { time: '12:00' })], [typed()])).toMatchObject({ now: 80_000_000, gaps: [] });
+    expect(join([early, told('c', 9, { day: '1405-10-06', left: undefined as never })], [typed()])).toMatchObject({ now: 75_000_000, gaps: [-5_000_000] });
+  });
+  test('and on the other one too, some hours later', () => {
+    const later = typed({ id: 'later', by: 'phone', left: 78_000_000, amount: 22_000_000, day: '1405-10-06', time: '08:00' });
+    expect(join([later], [typed()])).toMatchObject({ now: 78_000_000, gaps: [-20_000_000, -2_000_000] });
+  });
+  test('while each of them learned something else about it', () => {
+    const [phone, laptop] = [typed({ amount: 5_000_000 }), typed({ amount: 17_000_000 })];
+    expect(join([early, phone], [laptop, txn('hand', 'laptop', 20, { day: '1405-10-04', amount: 3_000_000 })])).toMatchObject({ now: 80_000_000, gaps: [-2_000_000] });
+  });
+  test('the name that somebody gave it is not lost when the app made it smaller on the other one', () => {
+    const named = touch(typed(), { categoryId: 'cat-gym' }, 'laptop', T0 + 60 * MIN);
+    expect(join([early, typed({ amount: 5_000_000 })], [named]).both.find((t) => t.id === 'typed')).toMatchObject({ categoryId: 'cat-gym', amount: 5_000_000 });
+  });
+  test('it is not the purchase that was just as large, but one that has a name is', () => {
+    const buy = told('k', 9, { amount: 20_000_000, left: undefined as never });
+    expect(join([buy], [typed()]).both).toMatchObject([{ id: 'sms-k' }]);
+    const { both, now } = join([buy], [typed({ categoryId: 'cat-gym' })]);
+    expect(both).toMatchObject([{ id: 'typed', categoryId: 'cat-gym', sms: ['k'], time: '12:00' }]);
+    expect([now, both[0]!.left]).toEqual([80_000_000, undefined]);
+  });
+  test('what a message told stays with it when it was changed on a device that did not know of the message', () => {
+    const named = typed({ categoryId: 'cat-gym' });
+    const known = touch(named, { sms: ['k'], left: 81_000_000, time: '12:00' }, 'phone', T0 + 10 * MIN);
+    const { both } = join([known], [touch(named, { note: 'شهریه' }, 'laptop', T0 + 60 * MIN)]);
+    expect(both).toMatchObject([{ note: 'شهریه', sms: ['k'], left: 81_000_000, time: '12:00' }]);
+  });
+});
+
 describe('one transfer on two devices', () => {
   const accounts = [account('one'), account('two')];
   const now = (list: Txn[]): Record<string, number> => Object.fromEntries(balances(accounts, list));
@@ -218,7 +261,7 @@ describe('one transfer on two devices', () => {
 });
 
 /** A made-up life with a phone that gets the messages and a laptop. What is written by hand is written once, on any of the two. */
-function live2(seed: number, sameAmounts: boolean): { phone: Rec[]; laptop: Rec[]; bank: Map<string, number>; spent: number } {
+function live2(seed: number, sameAmounts: boolean, typing = false): { phone: Rec[]; laptop: Rec[]; bank: Map<string, number>; spent: number } {
   let s = seed * 7_919;
   const any = (n: number): number => (s = (s * 48_271) % 2_147_483_647) % n;
   const grouped = (n: number): string => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
@@ -239,7 +282,10 @@ function live2(seed: number, sameAmounts: boolean): { phone: Rec[]; laptop: Rec[
   const state = { phone: [...accounts, ...feeds] as Rec[], laptop: [...accounts, ...feeds] as Rec[] };
   type Device = keyof typeof state;
   const other = { phone: 'laptop', laptop: 'phone' } as const;
-  const put = (d: Device, list: readonly Rec[]): void => { state[d] = [...new Map([...state[d], ...list].map((r) => [r.id, r])).values()]; };
+  const put = (d: Device, list: readonly Rec[]): void => {
+    const all = [...new Map([...state[d], ...list].map((r) => [r.id, r])).values()];
+    state[d] = [...new Map([...all, ...settle(all)].map((r) => [r.id, r])).values()];
+  };
   const txnsOf = (d: Device): Txn[] => state[d].filter((r) => r.type === 'txn');
   const messages: { text: string; id: string; key: string }[] = [];
   const readAll = (d: Device, minute: number): void => {
@@ -252,7 +298,9 @@ function live2(seed: number, sameAmounts: boolean): { phone: Rec[]; laptop: Rec[
   };
   let [spent, made] = [0, 0];
   let file: { from: Device; list: Rec[] } | null = null;
-  for (const minute of Array.from({ length: 60 }, () => 420 + any(16 * 1_440)).sort((a, b) => a - b)) {
+  const minutes = Array.from({ length: 60 }, () => 420 + any(16 * 1_440)).sort((a, b) => a - b);
+  // Whoever looks at the bank and types in what is there does so before anything else happens.
+  for (const minute of minutes.filter((m, i) => !typing || !i || m - minutes[i - 1]! > 30)) {
     const [id, to] = any(2) ? ['one', 'two'] : ['two', 'one'];
     const amount = sameAmounts ? [500_000, 1_000_000, 2_000_000][any(3)]! : (5 + any(300)) * 10_000 + any(1_000) * 10;
     const d: Device = any(2) ? 'phone' : 'laptop';
@@ -273,8 +321,15 @@ function live2(seed: number, sameAmounts: boolean): { phone: Rec[]; laptop: Rec[
       put(other[file.from], merge(state[other[file.from]], file.list).records);
       file = null;
     }
-    // Somebody has another idea about something.
-    const some = txnsOf(d).filter((t) => !t.deleted && t.kind === 'out');
+    // Somebody looks at the bank and types in what is there.
+    if (typing && any(6) === 0) {
+      const at = accounts[any(2)]!;
+      const by = bank.get(at.id)! - balances(accounts, live(state[d], 'txn')).get(at.id)!;
+      const c = txn(`typed-${++made}`, d, minute + 28, { ...place(minute + 25), accountId: at.id, kind: by < 0 ? 'out' : 'in', amount: Math.abs(by), note: GAP_NOTE });
+      if (by) put(d, [{ ...c, left: leftAfter(at, txnsOf(d), c) }]);
+    }
+    // Somebody has another idea about something, but nobody calls a difference by a wrong name.
+    const some = txnsOf(d).filter((t) => !t.deleted && t.kind === 'out' && t.note !== GAP_NOTE);
     if (some.length && any(4) === 0) put(d, [touch(some[any(some.length)]!, { categoryId: ['cat-cafe', 'cat-gym'][any(2)]! }, d, T0 + (minute + 27) * MIN)]);
   }
   put('phone', merge(state.phone, state.laptop).records);
@@ -285,9 +340,11 @@ function live2(seed: number, sameAmounts: boolean): { phone: Rec[]; laptop: Rec[
 }
 
 describe('two devices that go on for weeks and are brought together now and then', () => {
-  test.each([['amounts of every kind', false], ['the same few amounts again and again', true]])('%s: both end with the same, and it agrees with the bank', async (_, sameAmounts) => {
+  test.each([
+    ['amounts of every kind', false, false], ['the same few amounts again and again', true, false], ['balances typed in now and then', false, true],
+  ])('%s: both end with the same, and it agrees with the bank', async (_, sameAmounts, typing) => {
     for (let seed = 1; seed <= 60; seed++) {
-      const { phone, laptop, bank, spent } = live2(seed, sameAmounts);
+      const { phone, laptop, bank, spent } = live2(seed, sameAmounts, typing);
       expect([seed, await checkCode(phone)]).toEqual([seed, await checkCode(laptop)]);
       const txns = live(phone, 'txn');
       expect([seed, Object.fromEntries(balances(live(phone, 'account'), txns))]).toEqual([seed, Object.fromEntries(bank)]);

@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { balances, limitAt } from '../src/core/ledger.ts';
-import { CASH_ID, type Category } from '../src/core/model.ts';
+import { CASH_ID, type Category, type Txn } from '../src/core/model.ts';
+import type { NewTxn } from '../src/core/sms.ts';
+import { GAP_NOTE } from '../src/core/typed.ts';
 
 type Store = typeof import('../src/app/store.ts');
 
@@ -107,8 +109,70 @@ describe('the store', () => {
 
   test('a correction of an account and the item that explains it are saved together', async () => {
     const [account] = dataOf(s).accounts;
-    await s.correctAccount(account!, { name: 'نامِ تازه' }, [{ kind: 'out', accountId: account!.id, amount: 5_000_000, day: '1499-01-01', time: '10:00' }]);
+    await s.correctAccount(account!, { name: 'نامِ تازه' }, [{ by: -5_000_000, at: { day: '1499-01-01', time: '10:00' } }]);
     const { accounts, txns } = dataOf(s);
     expect([accounts[0]!.name, txns.length, balances(accounts, txns).get(account!.id)]).toEqual(['نامِ تازه', 1, 95_000_000]);
+    // Never before the first balance, where it would change nothing.
+    await s.correctAccount(account!, {}, [{ by: 1_000_000, at: { day: '1399-01-01', time: '10:00' } }]);
+    expect(now(s)).toBe(96_000_000);
   });
+
+  const now = (w: Store): number => balances(dataOf(w).accounts, dataOf(w).txns).get(dataOf(w).accounts[0]!.id)!;
+  const gaps = (w: Store): number[] => dataOf(w).txns.filter((t) => t.note === GAP_NOTE).map((t) => (t.kind === 'in' ? t.amount : -t.amount));
+  const spent = (w: Store, amount: number, day: string) => ({ ...lunch(w, amount), day });
+  const message = (w: Store, key: string, amount: number, day: string): NewTxn => ({ ...spent(w, amount, day), id: `sms-${key}`, sms: [key] });
+
+  test('a balance that was typed in stays true, whatever is written down for the time before', async () => {
+    const [account] = dataOf(s).accounts;
+    await s.correctAccount(account!, {}, [{ by: -5_000_000, at: { day: '1499-01-05', time: '19:00' } }]);
+    const buy = await s.addTxn(spent(s, 3_000_000, '1499-01-04'));
+    expect([now(s), gaps(s)]).toEqual([95_000_000, [-2_000_000]]);
+    await s.recordSms([message(s, 'a', 2_000_000, '1499-01-03')], []);
+    expect([now(s), gaps(s)]).toEqual([95_000_000, []]);
+    await s.recordSms([message(s, 'b', 1_000_000, '1499-01-03'), message(s, 'c', 4_000_000, '1499-01-06')], []);
+    expect([now(s), gaps(s)]).toEqual([91_000_000, [1_000_000]]);
+    await s.change<Txn>([buy, { deleted: true }]);
+    expect([now(s), gaps(s)]).toEqual([91_000_000, [-2_000_000]]);
+    await s.change<Txn>([buy, { deleted: undefined }]);
+    expect([now(s), gaps(s)]).toEqual([91_000_000, [1_000_000]]);
+
+    // It was stored just like that, and a second window sees the same.
+    const other = await open();
+    await other.unlock('abcdef');
+    expect([now(other), gaps(other)]).toEqual([91_000_000, [1_000_000]]);
+    // Who throws that item away does not mean that number any more.
+    await s.change<Txn>([dataOf(s).txns.find((t) => t.note === GAP_NOTE)!, { deleted: true }]);
+    expect([now(s), gaps(s)]).toEqual([90_000_000, []]);
+  }, 20_000);
+
+  test('two differences at once: what the bank was missing before its message, and what is missing since', async () => {
+    const [account] = dataOf(s).accounts;
+    await s.addTxn(spent(s, 1_000_000, '1499-01-02'));
+    await s.addTxn(spent(s, 1_000_000, '1499-01-04'));
+    await s.correctAccount(account!, {}, [{ by: -5_000_000, at: { day: '1499-01-03', time: '10:00' } }, { by: -3_000_000, at: { day: '1499-01-05', time: '10:00' } }]);
+    expect([now(s), gaps(s)]).toEqual([90_000_000, [-5_000_000, -3_000_000]]);
+    await s.recordSms([message(s, 'a', 4_000_000, '1499-01-01'), message(s, 'b', 3_000_000, '1499-01-04')], []);
+    expect([now(s), gaps(s)]).toEqual([90_000_000, [-1_000_000]]);
+  });
+
+  test('when the first balance was a mistake, everything that was typed in since goes along', async () => {
+    const [account] = dataOf(s).accounts;
+    await s.correctAccount(account!, {}, [{ by: -5_000_000, at: { day: '1499-01-05', time: '19:00' } }]);
+    await s.correctAccount(account!, { opening: 110_000_000 }, [{ by: -2_000_000, at: { day: '1499-01-06', time: '19:00' } }]);
+    expect([now(s), gaps(s)]).toEqual([103_000_000, [-5_000_000, -2_000_000]]);
+    await s.addTxn(spent(s, 1_000_000, '1499-01-04'));
+    expect([now(s), gaps(s)]).toEqual([103_000_000, [-4_000_000, -2_000_000]]);
+  });
+
+  test('two windows that write at the same moment do not forget half of it', async () => {
+    const [account] = dataOf(s).accounts;
+    await s.correctAccount(account!, {}, [{ by: -9_000_000, at: { day: '1499-01-05', time: '19:00' } }]);
+    const other = await open();
+    await other.unlock('abcdef');
+    await Promise.all([s.addTxn(spent(s, 2_000_000, '1499-01-02')), other.addTxn(spent(other, 3_000_000, '1499-01-03')), s.addTxn(spent(s, 1_000_000, '1499-01-02'))]);
+    for (const w of [s, other]) await soon(() => expect([now(w), gaps(w)]).toEqual([91_000_000, [-3_000_000]]));
+    const third = await open();
+    await third.unlock('abcdef');
+    expect([now(third), gaps(third)]).toEqual([91_000_000, [-3_000_000]]);
+  }, 20_000);
 });

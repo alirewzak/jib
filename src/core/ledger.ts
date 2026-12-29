@@ -9,26 +9,20 @@ const momentOf = (t: Txn): string => `${t.day} ${t.time}`;
 /** When an item changed this account. The two sides of a move may have done so in different minutes. */
 export const momentIn = (t: Pick<Txn, 'day' | 'time' | 'toId' | 'toAt'>, accountId: string): string => (t.toAt && t.toId === accountId ? t.toAt : `${t.day} ${t.time}`);
 
-/**
- * The hour of something whose hour nobody said. On the day when a balance was typed in, it is not before that balance: whoever
- * means that says so.
- */
-export function sinceOpened(day: Day, time: string, accounts: readonly (Account | undefined)[]): string {
-  const opened = accounts.flatMap((a) => (a?.openedAt.startsWith(day) ? [a.openedAt.slice(11)] : []));
-  return [time, ...opened].sort().at(-1)!;
-}
+/** How much more there is in an account because of an item, or less. */
+export const changeIn = (t: Pick<Txn, 'kind' | 'accountId' | 'toId' | 'amount' | 'fee'>, accountId: string): Rial =>
+  (t.accountId !== accountId ? 0 : t.kind === 'in' ? t.amount : -t.amount - (t.fee ?? 0)) + (t.kind === 'move' && t.toId === accountId ? t.amount : 0);
 
 /** What is in each account now. Anything older than an account's first balance is already part of that balance. */
 export function balances(accounts: readonly Account[], txns: readonly Txn[]): Map<string, Rial> {
   const result = new Map(accounts.map((a) => [a.id, a.opening]));
   const opened = new Map(accounts.map((a) => [a.id, a.openedAt]));
-  const change = (id: string, t: Txn, by: Rial): void => {
-    const since = opened.get(id);
-    if (since !== undefined && !t.early && momentIn(t, id) >= since) add(result, id, by);
-  };
   for (const t of txns) {
-    change(t.accountId, t, t.kind === 'in' ? t.amount : -t.amount - (t.fee ?? 0));
-    if (t.kind === 'move' && t.toId) change(t.toId, t, t.amount);
+    if (t.early) continue;
+    for (const id of t.kind === 'move' && t.toId && t.toId !== t.accountId ? [t.accountId, t.toId] : [t.accountId]) {
+      const since = opened.get(id);
+      if (since !== undefined && momentIn(t, id) >= since) add(result, id, changeIn(t, id));
+    }
   }
   return result;
 }

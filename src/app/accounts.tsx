@@ -109,7 +109,7 @@ function OldAccount({ account, told }: { account: Account; told: boolean }) {
     const patch: Partial<Account> = { name: name.trim() || account.name, active };
     if (mistake) patch.opening = account.opening + first;
     const items = [{ by: mistake ? 0 : first, at: bank ? sooner(bank.since, account.openedAt) : now() }, { by: gap - first, at: now() }].filter((x) => x.by);
-    await correctAccount(account, patch, items.map(({ by, at }) => ({ kind: by < 0 ? 'out' : 'in', accountId: account.id, amount: Math.abs(by), day: at.day, time: at.time, note: 'فاصله با عددِ واقعی' })));
+    await correctAccount(account, patch, items);
     say(items.length > 1 ? 'دو موردِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمشان را بگو'
       : !items[0] ? 'تغییر ذخیره شد' : items[0].by < 0 ? 'یک خرجِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو' : 'یک واریزِ بی‌نام نوشتم؛ هر وقت یادت آمد اسمش را بگو');
   };
