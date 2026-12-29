@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -6,6 +7,15 @@ import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
+/** Which state of the code this is, so that a report about a mistake says it. */
+const build = (() => {
+  try {
+    return execSync('git describe --always --dirty', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return 'unknown';
+  }
+})();
 
 /** The built page may load only its own files and may not talk to any other address. */
 const POLICY = [
@@ -37,7 +47,7 @@ const offline = (): Plugin => ({
 export default defineConfig({
   base: './',
   plugins: [react(), offline()],
-  define: { __VERSION__: JSON.stringify(version) },
+  define: { __VERSION__: JSON.stringify(version), __BUILD__: JSON.stringify(build) },
   build: { target: 'es2022', modulePreload: { polyfill: false } },
   server: { port: 5199, strictPort: true },
   preview: { port: 5198, strictPort: true },

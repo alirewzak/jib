@@ -17,7 +17,8 @@ const COMES_IN = 900;
 const USUAL = 336;
 const TYPED = 'input:not([type=checkbox], [type=radio], [type=time], [type=file]), textarea';
 
-const sheetNow = (): HTMLElement | null => document.querySelector<HTMLElement>('dialog[open]:not([data-leaving])');
+/** The one on top, when there are two. */
+const sheetNow = (): HTMLElement | null => [...document.querySelectorAll<HTMLElement>('dialog[open]:not([data-leaving])')].at(-1) ?? null;
 const typing = (): HTMLElement | null => (document.activeElement?.matches(TYPED) ? (document.activeElement as HTMLElement) : null);
 
 function put(height: number): void {

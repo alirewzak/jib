@@ -24,10 +24,11 @@ const pageRests = (by: 1 | -1): void => {
 
 /**
  * A field marked `data-first` is what the sheet was opened for: it gets the focus. `tall` is for sheets that are typed in:
- * they reach up to the clock and never move, whether a keyboard lies over their lower half or not.
+ * they reach up to the clock and never move, whether a keyboard lies over their lower half or not. `over` is for one that
+ * lies above another sheet, which waits below it as it was.
  */
-export function Sheet({ title, about, head, onClose, children, foot, tall = false }: {
-  title: string; about?: AboutId | undefined; head?: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; tall?: boolean;
+export function Sheet({ title, about, head, onClose, children, foot, tall = false, over = false }: {
+  title: string; about?: AboutId | undefined; head?: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; tall?: boolean; over?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const shade = useRef<HTMLDivElement>(null);
@@ -38,11 +39,14 @@ export function Sheet({ title, about, head, onClose, children, foot, tall = fals
     if (leaving) return;
     const before = document.activeElement as HTMLElement | null;
     const dialog = ref.current!;
+    const below = over ? [...document.querySelectorAll<HTMLElement>('dialog.sheet:not(.over)')] : [];
+    for (const other of below) other.inert = true;
     pageRests(1);
     // At once, while the tap that opened it still counts: only then does a phone bring up its keyboard. And before it moves:
     // a phone looks where the field is at this moment, and moves the whole page when that is not in sight.
     (dialog.querySelector<HTMLElement>('[data-first]') ?? dialog.querySelector('h2')!).focus({ preventScroll: true });
     return () => {
+      for (const other of below) other.inert = false;
       pageRests(-1);
       if (before?.isConnected) before.focus({ preventScroll: true });
     };
@@ -69,7 +73,7 @@ export function Sheet({ title, about, head, onClose, children, foot, tall = fals
   useEffect(() => {
     if (leaving) return;
     const close = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || ref.current!.inert) return;
       e.preventDefault();
       onClose();
     };
@@ -102,8 +106,8 @@ export function Sheet({ title, about, head, onClose, children, foot, tall = fals
   };
   return createPortal(
     <>
-      <div ref={shade} className="shade" data-leaving={leaving || undefined} onClick={onClose} />
-      <dialog ref={ref} open className={tall ? 'sheet tall' : 'sheet'} aria-modal="true" aria-labelledby={id} data-leaving={leaving || undefined}
+      <div ref={shade} className={over ? 'shade over' : 'shade'} data-leaving={leaving || undefined} onClick={onClose} />
+      <dialog ref={ref} open className={`sheet${tall ? ' tall' : ''}${over ? ' over' : ''}`} aria-modal="true" aria-labelledby={id} data-leaving={leaving || undefined}
         onMouseDown={(e) => makeRoom(e.target)} onClick={(e) => makeRoom((e.target as Element).closest('label')?.control)} onFocus={(e) => makeRoom(e.target)}>
         <header className="sheet-head" onPointerDown={pull}>
           <h2 id={id} tabIndex={-1} className={head ? 'away' : ''}>{title}</h2>

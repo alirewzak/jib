@@ -11,7 +11,7 @@ import {
   adoptFile, changePass, createVault, hasVault, loadRecords, makeFile, openFile, openVault, rawKey, saveRecords, type Vault,
 } from '../vault/vault.ts';
 import { sampleRecords } from './sample.ts';
-import { closeSheet, say } from './ui.ts';
+import { closeNote, closeSheet, go, say } from './ui.ts';
 
 /** Choices of this device only. */
 export interface Prefs {
@@ -61,6 +61,7 @@ const subscribe = (listener: () => void): (() => void) => {
 };
 
 export const getState = (): State => state;
+export const followState = subscribe;
 export const useStore = <T>(pick: (s: State) => T): T => useSyncExternalStore(subscribe, () => pick(state));
 
 /** The live records, sorted into kinds once per change. */
@@ -98,10 +99,15 @@ export function dataOf(records: ReadonlyMap<string, Rec>): Data {
 export const useData = (): Data => useStore((s) => dataOf(s.records));
 
 let db: Disk;
+let notes: Promise<Disk> | null = null;
+/** Notes about the app itself lie in a place of their own. They are no money, and are in no backup. */
+export const notesDisk = (): Promise<Disk> => (notes ??= openDb('jib-notes'));
 let vault: Vault | null = null;
 const channel = new BroadcastChannel('jib');
 
 const device = (): string => vault?.device ?? 'sample';
+/** What notes about the app are locked with. Before the app is really used there is nothing to lock them with. */
+export const noteKey = (): CryptoKey | null => vault?.key ?? null;
 const newId = (): string => crypto.randomUUID();
 
 async function load(): Promise<void> {
@@ -234,6 +240,7 @@ export async function unlockWithFace(): Promise<void> {
 export function lock(): void {
   if (state.sample || state.phase !== 'open') return;
   vault = null;
+  closeNote();
   closeSheet();
   set({ phase: 'locked', records: EMPTY, broken: 0 });
 }
@@ -269,6 +276,7 @@ export async function bringIn(text: string, pass?: string): Promise<{ added: num
 
 export async function wipe(): Promise<void> {
   await clearAll(db);
+  await clearAll(await notesDisk());
   channel.postMessage('wiped');
   vault = null;
   set({ phase: 'first', records: EMPTY, face: false, prefs: PREFS, broken: 0 });
@@ -283,6 +291,8 @@ export function showSample(): void {
 export function leaveSample(): void {
   // What was chosen while looking around belongs to the sample.
   set({ sample: false, phase: 'first', records: EMPTY, prefs: ownPrefs });
+  // Wherever they had been looking around, their own app begins on its first page.
+  go('home');
 }
 
 channel.onmessage = ({ data }) => {

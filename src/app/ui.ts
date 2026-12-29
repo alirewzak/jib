@@ -17,6 +17,7 @@ export function cell<T>(initial: T) {
       value = next;
       for (const listener of listeners) listener();
     },
+    follow: subscribe,
     use: () => useSyncExternalStore(subscribe, () => value),
   };
 }
@@ -58,6 +59,12 @@ export type SheetState =
 
 export const sheet = cell<SheetState | null>(null);
 
+/** A note about the app itself: an old one, or a new one about the part of the app it was opened from. */
+export interface NoteStart { id?: string; place?: string }
+/** It lies above an open sheet and does not take its place, so that nothing that was typed there is lost. */
+export const noting = cell<NoteStart | null>(null);
+const isCovered = (): boolean => sheet.get() !== null || noting.get() !== null;
+
 // Where there is a button for going back, an open sheet has a place of its own in the history, so that going back closes
 // the sheet and leaves the page where it was. An iPhone has no such button. There every place in the history only means
 // that a swipe along the edge brings up a picture of an old page, so on an iPhone the app keeps to one place.
@@ -72,24 +79,36 @@ export function openSheet(next: SheetState): void {
   if (!placed && !isApple) takePlace();
   sheet.set(next);
 }
-export function closeSheet(): void {
-  sheet.set(null);
-  if (!placed) return;
+/** Gives the place back, once nothing lies over the page any more. */
+function leavePlace(): void {
+  if (!placed || isCovered()) return;
   placed = false;
   clearTimeout(stepping);
   stepping = window.setTimeout(() => { stepping = 0; }, 600);
   history.back();
 }
+export function closeSheet(): void {
+  sheet.set(null);
+  leavePlace();
+}
+export function openNote(start: NoteStart): void {
+  if (!placed && !isApple) takePlace();
+  noting.set(start);
+}
+export function closeNote(): void {
+  noting.set(null);
+  leavePlace();
+}
 addEventListener('popstate', () => {
-  if (!stepping) {
+  if (stepping) {
+    clearTimeout(stepping);
+    stepping = 0;
+  } else {
     placed = false;
-    sheet.set(null);
-    return;
+    (noting.get() ? noting : sheet).set(null);
   }
-  clearTimeout(stepping);
-  stepping = 0;
-  // Another sheet was opened before the step arrived: it gets its place back.
-  if (sheet.get()) takePlace();
+  // Another sheet was opened before the step arrived, or there is one below what was just closed: it gets its place back.
+  if (isCovered()) takePlace();
 });
 
 /** Runs one save at a time, and closes the sheet only after it worked, or goes on to what the work returned. When it fails, what was typed is still there. */
@@ -122,10 +141,11 @@ const readRoute = (): Route => {
   return { page: PAGES.find((p) => p === path) ?? 'home', query: new URLSearchParams(query) };
 };
 
-const route = cell<Route>(readRoute());
+export const route = cell<Route>(readRoute());
 export const useRoute = route.use;
 /** The new page is there with the same tap, not a moment later. */
 function arrive(): void {
+  noting.set(null);
   closeSheet();
   route.set(readRoute());
   scrollTo(0, 0);

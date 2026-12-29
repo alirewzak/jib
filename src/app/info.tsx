@@ -4,6 +4,7 @@ import { Linger, useStay } from './linger.tsx';
 import { Jib } from './mascot.tsx';
 import { goAway } from './motion.ts';
 import { Icon } from './parts.tsx';
+import { noting, openNote } from './ui.ts';
 
 /** Between the bubble and the edge of the screen, and between the bubble and the "i" it grows out of. */
 const EDGE = 12;
@@ -71,6 +72,7 @@ function Bubble({ of, from, onClose }: { of: AboutId; from: RefObject<HTMLElemen
       <div ref={bubble} className="about-in" role="note">
         <div className="about-say"><Jib greet /><p>{text}</p></div>
         {parts.length > 0 && <ul>{parts.map(([icon, about]) => <li key={icon}><span><Icon name={icon} size={17} /></span>{about}</li>)}</ul>}
+        {!noting.get() && <button type="button" className="about-note" onClick={() => openNote({ place: of })}><Icon name="note" size={16} />مشکلی دیدی یا ایده‌ای داری؟</button>}
       </div>
     </div>
   );

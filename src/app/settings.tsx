@@ -7,6 +7,7 @@ import { canUseFace } from '../vault/face.ts';
 import { BadFile, WrongPass } from '../vault/vault.ts';
 import { Title } from './info.tsx';
 import { Linger } from './linger.tsx';
+import { NotesGroup } from './note.tsx';
 import { Icon, Item } from './parts.tsx';
 import { faceName, giveFile, isApple, isInstalled, takeFile, useInstall } from './platform.ts';
 import {
@@ -178,13 +179,16 @@ export function Settings() {
         <header className="page-head"><h1>تنظیمات</h1></header>
         <p className="ask small">این‌ها نمونه است و جایی ذخیره نمی‌شود. تنظیمات بعد از شروعِ واقعی می‌آید.</p>
         <button type="button" className="main" onClick={leaveSample}>شروع با عددهای خودم</button>
+        <NotesGroup />
         <SmsGroup />
       </div>
     );
   }
 
   const backup = async (): Promise<void> => {
-    if (!(await giveFile(`jib-${now().day}.json`, await backupText()))) return;
+    const how = await giveFile(new File([await backupText()], `jib-${now().day}.json`, { type: 'application/json' }));
+    if (how === 'again') return say('گوشی قبول نکرد. یک بارِ دیگر «بساز» را بزن.', { warn: true });
+    if (how === 'no') return;
     await setPrefs({ lastBackup: Date.now() });
     say('پشتیبان ساخته شد');
   };
@@ -249,6 +253,8 @@ export function Settings() {
             : isApple ? <InstallSteps /> : <p className="soft">در مرورگرِ اج از منوی بالا نصبِ همین سایت به‌عنوانِ برنامه را بزن.</p>}
         </section>
       )}
+
+      <NotesGroup />
 
       <section className="paper group">
         <header><Title of="version">درباره</Title></header>

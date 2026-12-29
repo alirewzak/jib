@@ -11,12 +11,14 @@ import { greeting, Home } from './home.tsx';
 import { Linger, useStay } from './linger.tsx';
 import { comeIn, goAway } from './motion.ts';
 import { Nav } from './nav.tsx';
+import { NoteSheet } from './note.tsx';
+import { forgetNotes, readNotes } from './notes.ts';
 import { Patch } from './parts.tsx';
 import { Settings } from './settings.tsx';
 import { FeedSheet, JoinedSheet, SmsSheet } from './sms.tsx';
 import { Spending } from './spending.tsx';
 import { boot, leaveSample, useStore, watch } from './store.ts';
-import { openNew, openSheet, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
+import { noting, openNew, openSheet, type Page, sheet, type SheetState, toast, type ToastState, useRoute } from './ui.ts';
 import { update } from './update.ts';
 
 const PAGES: Record<Page, () => React.JSX.Element> = { home: Home, spending: Spending, budget: BudgetPage, accounts: AccountsPage, settings: Settings, group: GroupPage };
@@ -38,6 +40,10 @@ function sheetOf(s: SheetState): React.JSX.Element {
 }
 
 const Sheets = () => <Linger of={sheet.use()}>{sheetOf}</Linger>;
+/** Above whatever sheet is open. */
+const Notes = () => <Linger of={noting.use()}>{(start) => <NoteSheet {...start} />}</Linger>;
+/** By then the page has come to rest. */
+const NOTES_AFTER = 1_500;
 
 const STAYS_FOR = 4_500;
 const UNDO_FOR = 7_000;
@@ -77,10 +83,17 @@ function Shell() {
   const fresh = update.use();
   const Current = PAGES[page];
   useEffect(() => () => { greeting.due = true; }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => void readNotes().catch(() => { /* nothing to show then */ }), NOTES_AFTER);
+    return () => {
+      clearTimeout(timer);
+      forgetNotes();
+    };
+  }, []);
 
   useEffect(() => {
     const quick = (e: KeyboardEvent): void => {
-      if (e.ctrlKey || e.metaKey || e.altKey || sheet.get() || (e.target as HTMLElement).matches('input, textarea, select')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || sheet.get() || noting.get() || (e.target as HTMLElement).matches('input, textarea, select')) return;
       if (!/^[nN+د]$/.test(e.key) && e.code !== 'KeyN') return;
       e.preventDefault();
       openNew();
@@ -100,6 +113,7 @@ function Shell() {
         <Current key={page} />
       </main>
       <Sheets />
+      <Notes />
       <Toast />
     </div>
   );

@@ -60,13 +60,21 @@ const entries = <T>(disk: Disk, store: string): Promise<[string, T][]> =>
 export const readRows = (disk: Disk): Promise<[string, Bytes][]> => entries<Bytes>(disk, 'rows');
 export const readLocal = async (disk: Disk): Promise<Record<string, unknown>> => Object.fromEntries(await entries<unknown>(disk, 'local'));
 
-/** Writes everything or nothing. */
-export const writeAll = (disk: Disk, rows: [string, Bytes][], local: Record<string, unknown> = {}): Promise<void> =>
+/** One thing of this device, without reading all the others. */
+export const readOne = (disk: Disk, key: string): Promise<unknown> =>
+  run(disk, 'readonly', (t) => {
+    const value = t.objectStore('local').get(key);
+    return () => value.result as unknown;
+  });
+
+/** Writes everything or nothing. `undefined` takes away what was there. */
+export const writeAll = (disk: Disk, rows: [string, Bytes | undefined][], local: Record<string, unknown> = {}): Promise<void> =>
   run(disk, 'readwrite', (t) => {
-    for (const [id, bytes] of rows) t.objectStore('rows').put(bytes, id);
-    for (const [key, value] of Object.entries(local)) {
-      if (value === undefined) t.objectStore('local').delete(key);
-      else t.objectStore('local').put(value, key);
+    for (const [store, all] of [['rows', rows], ['local', Object.entries(local)]] as const) {
+      for (const [key, value] of all) {
+        if (value === undefined) t.objectStore(store).delete(key);
+        else t.objectStore(store).put(value, key);
+      }
     }
     return () => undefined;
   });

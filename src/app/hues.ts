@@ -3,16 +3,16 @@ import type { IconName } from './shapes.ts';
 /** The colour of a category comes from its picture, so there is nothing more to choose. The values are in app.css. */
 const HUES = {
   orange: ['basket', 'food', 'home'],
-  sky: ['car', 'bus', 'plane', 'file'],
+  sky: ['car', 'bus', 'plane', 'file', 'note'],
   brown: ['coffee', 'book', 'camera', 'pet'],
   teal: ['users', 'scissors', 'laptop', 'lock'],
   coral: ['gift', 'music', 'pizza'],
-  red: ['health', 'pill', 'trash'],
+  red: ['health', 'pill', 'trash', 'bug'],
   lime: ['dumbbell', 'bike', 'game'],
   denim: ['shirt', 'study', 'card', 'phone', 'bank', 'save'],
   cyan: ['wifi', 'swap'],
   pink: ['home-heart', 'cake', 'baby'],
-  gold: ['package', 'tag', 'fuel', 'face'],
+  gold: ['package', 'tag', 'fuel', 'face', 'bulb'],
   green: ['briefcase', 'wallet', 'check', 'arrow-down', 'message'],
   slate: ['shapes', 'tools', 'undo', 'clock'],
 } as const satisfies Record<string, readonly IconName[]>;

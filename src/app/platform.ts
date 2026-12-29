@@ -37,22 +37,26 @@ export function useInstall(): (() => void) | null {
   return event && (() => void event.prompt().then(() => setInstall(null)));
 }
 
-/** Hands a file to the user: the share sheet on a phone, a download on a laptop. False when they turned it down. */
-export async function giveFile(name: string, text: string): Promise<boolean> {
-  const file = new File([text], name, { type: 'application/json' });
+/**
+ * Hands a file to the user: the share sheet on a phone, a download on a laptop. `no` when they turned it down. `again` when
+ * making the file took so long that the phone does not count the tap any more: then it wants another one.
+ */
+export async function giveFile(file: File): Promise<'given' | 'no' | 'again'> {
   if (isTouch && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
-      return true;
+      return 'given';
     } catch (e) {
-      if ((e as Error).name === 'AbortError') return false;
+      const { name } = e as Error;
+      if (name === 'AbortError') return 'no';
+      if (name === 'NotAllowedError') return 'again';
     }
   }
   const url = URL.createObjectURL(file);
-  const link = Object.assign(document.createElement('a'), { href: url, download: name });
+  const link = Object.assign(document.createElement('a'), { href: url, download: file.name });
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return true;
+  return 'given';
 }
 
 /** Hands a text to the user: the share sheet on a phone, the clipboard on a laptop. */

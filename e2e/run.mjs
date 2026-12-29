@@ -18,6 +18,21 @@ const PASS = 'made-up-pass';
 const START = '2026-12-28T10:00:00+03:30'; // Monday, 7 Dey 1405
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1';
 
+/**
+ * A picture as large as the screen of a phone. Not a screenshot: in the engine of Safari the tool adds a style of its own to
+ * the page for that, which the page rightly refuses.
+ */
+const pictureFrom = async (page) => ({ name: 'IMG_0001.PNG', mimeType: 'image/png', buffer: Buffer.from(await page.evaluate(async () => {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 1179, height: 2556 });
+  const pen = canvas.getContext('2d');
+  for (let y = 0; y < 2556; y += 36) {
+    pen.fillStyle = `hsl(${y / 8} 70% 80%)`;
+    pen.fillRect(0, y, 1179, 36);
+  }
+  const blob = await new Promise((done) => canvas.toBlob(done));
+  return [...new Uint8Array(await blob.arrayBuffer())];
+})) });
+
 /** Serves a folder under /jib/, like GitHub Pages does. */
 async function serve(root) {
   const site = { root, asked: [] };
@@ -1397,7 +1412,152 @@ const scenarios = {
     }));
   },
 
-  /** Every page at every size: nothing sticks out, text is readable, targets are big enough for a finger. */
+  /** Something that went wrong, or an idea, is written down with pictures wherever the user is, and goes out as one file. */
+  async notes({ open }) {
+    const keep = (page) => page.addInitScript(() => {
+      navigator.canShare = () => true;
+      window.given = [];
+      navigator.share = async ({ files: [file] }) => {
+        const no = window.refuse;
+        window.refuse = undefined;
+        if (no) throw new DOMException('refused', no);
+        window.given.push({ name: file.name, bytes: [...new Uint8Array(await file.arrayBuffer())] });
+      };
+    });
+    const app = await open({ prepare: keep });
+    const { page } = app;
+    const group = page.locator('.group', { hasText: 'مشکل‌ها و ایده‌ها' });
+    const fresh = group.locator('.row:not(details .row)');
+    const note = page.locator('dialog.over:not([data-leaving])');
+    /** The file as it goes out: shared from a phone, downloaded on a laptop. */
+    const take = async (name) => {
+      const button = group.getByRole('button', { name, exact: true });
+      if (SAFARI) {
+        const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+        return { name: download.suggestedFilename(), text: readFileSync(await download.path(), 'latin1') };
+      }
+      const before = await page.evaluate(() => window.given.length);
+      await button.click();
+      await page.waitForFunction((n) => window.given.length > n, before);
+      const { name: called, bytes } = await page.evaluate(() => window.given.at(-1));
+      return { name: called, text: Buffer.from(bytes).toString('latin1') };
+    };
+    const onDisk = () => page.evaluate(() => new Promise((done) => {
+      const request = indexedDB.open('jib-notes');
+      request.onsuccess = () => {
+        const t = request.result.transaction(['rows', 'local']);
+        const all = ['rows', 'local'].map((name) => t.objectStore(name).getAll());
+        t.oncomplete = () => {
+          request.result.close();
+          done(all.flatMap((r) => r.result).map((bytes) => [bytes[0], new TextDecoder().decode(bytes)]));
+        };
+      };
+    }));
+
+    // From the middle of something else: what was typed there is still there afterwards.
+    await app.tap('اول یک نمونه ببینم');
+    await page.locator('.purse').waitFor();
+    const picture = await pictureFrom(page);
+    await page.locator('.nav .add').click();
+    await app.type('7654321');
+    await app.sheet.locator('.info').click();
+    await page.locator('.about').getByRole('button', { name: 'مشکلی دیدی یا ایده‌ای داری؟' }).click();
+    await note.waitFor();
+    await page.locator('.about').waitFor({ state: 'detached' });
+    assert.match(await note.innerText(), /ثبتِ خرج و درآمد/);
+    await note.getByRole('button', { name: 'ثبت', exact: true }).click();
+    await note.getByText('چند کلمه بنویس یا یک عکس بگذار.').waitFor();
+    await app.type('the screen jumped');
+    await note.getByLabel('عکس بگذار').setInputFiles([picture, { ...picture, name: 'IMG_0002.PNG' }]);
+    await note.locator('.shot').nth(1).waitFor();
+    await page.waitForTimeout(600);
+    await note.getByRole('button', { name: 'برداشتنِ عکسِ ۲' }).click();
+    assert.equal(await note.locator('.shot').count(), 1);
+    await note.getByRole('button', { name: 'ثبت', exact: true }).click();
+    await note.waitFor({ state: 'detached' });
+    await app.toast('ثبت شد');
+    assert.equal(number(await app.sheet.getByLabel('مبلغ، به تومان').inputValue()), 7_654_321);
+
+    // Escape, and going back where there is a button for it, close what lies on top and nothing else.
+    for (const leave of [() => page.keyboard.press('Escape'), () => page.goBack()]) {
+      await app.sheet.locator('.info').click();
+      await page.locator('.about button').click();
+      await note.waitFor();
+      await leave();
+      await note.waitFor({ state: 'detached' });
+      assert.equal(await app.sheet.count(), 1);
+    }
+    await page.goBack();
+    await app.sheet.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.purse').count(), 1, 'going back left the page');
+
+    // The settings know both, and the file has them with their pictures. A phone that wants another tap gets one.
+    await app.go('settings');
+    await group.getByRole('button', { name: 'بنویس', exact: true }).click();
+    await note.getByRole('button', { name: 'ایده', exact: true }).click();
+    await note.getByRole('textbox').fill('یک نمودار هم باشد');
+    await note.getByRole('button', { name: 'ثبت', exact: true }).click();
+    await fresh.nth(1).waitFor();
+    assert.deepEqual(await fresh.locator('b').allInnerTexts(), ['یک نمودار هم باشد', 'the screen jumped']);
+    assert.match(await fresh.nth(1).innerText(), /ثبتِ خرج و درآمد.*۱ عکس/s);
+    if (!SAFARI) {
+      await page.evaluate(() => { window.refuse = 'AbortError'; });
+      await group.getByRole('button', { name: 'بگیر', exact: true }).click();
+      await page.waitForFunction(() => window.refuse === undefined);
+      await page.waitForTimeout(200);
+      assert.equal(await fresh.count(), 2, 'a file that was turned down counts as given');
+      await page.evaluate(() => { window.refuse = 'NotAllowedError'; });
+      await group.getByRole('button', { name: 'بگیر', exact: true }).click();
+    }
+    const file = await take(SAFARI ? 'بگیر' : 'آماده است؛ بگیر');
+    assert.match(file.name, /^Jib-1405-10-07-\d{4}\.pdf$/);
+    assert.ok(file.text.startsWith('%PDF-'));
+    assert.ok(file.text.split('/Subtype /Image').length > 2, 'the page with the words, and the picture');
+    const { notes } = JSON.parse(Buffer.from(/\/EmbeddedFile .*?stream\n(.*?)\nendstream/s.exec(file.text)[1], 'latin1').toString('utf8'));
+    assert.deepEqual(notes.map((n) => [n.kind, n.text, n.place ?? null, n.pictures]), [['problem', 'the screen jumped', 'entry', 1], ['idea', 'یک نمودار هم باشد', null, 0]]);
+    const trail = notes[0].facts.trail.join('\n');
+    assert.match(trail, /page home[\s\S]*tap [^\n]*add[\s\S]*sheet entry[\s\S]*tap [^\n]*info/);
+    for (const secret of [/7654321|7,654,321/, /[آ-ی۰-۹]/]) assert.doesNotMatch(trail, secret, 'the trail tells too much');
+    await app.toast('فایل را گرفتی');
+    assert.equal(await fresh.count(), 0);
+    await group.getByText('قبلاً گرفته‌ای').click();
+    assert.equal(await group.locator('details .row').count(), 2);
+
+    // Once the app is really used they are locked like everything else, and are still there the next time.
+    assert.ok((await onDisk()).some(([, text]) => text.includes('the screen jumped')));
+    await app.tap('با عددهای خودم شروع کن');
+    await app.start();
+    await page.clock.runFor(4_000);
+    await app.go('settings');
+    await group.getByText('قبلاً گرفته‌ای').click();
+    await group.locator('.row', { hasText: 'the screen jumped' }).click();
+    await note.locator('.shot').waitFor();
+    assert.deepEqual((await onDisk()).map(([how]) => how), [1, 1, 1]);
+    assert.ok(!(await onDisk()).some(([, text]) => /screen jumped|JFIF|نمودار/.test(text)), 'a note lies open on the disk');
+
+    // Changed, it is a new one again. Thrown away, it can be brought back for a moment, with its picture.
+    await note.getByRole('textbox').fill('it jumped twice');
+    await note.getByRole('button', { name: 'ذخیره', exact: true }).click();
+    await fresh.filter({ hasText: 'it jumped twice' }).click();
+    await note.getByRole('button', { name: 'پاک کن', exact: true }).click();
+    await app.toast('پاک شد');
+    assert.equal(await fresh.count(), 0);
+    await app.tap('برگردان');
+    await fresh.filter({ hasText: 'it jumped twice' }).click();
+    await note.locator('.shot').waitFor();
+    await page.keyboard.press('Escape');
+    await note.waitFor({ state: 'detached' });
+
+    await page.reload();
+    await app.unlock();
+    await fresh.filter({ hasText: 'it jumped twice' }).waitFor();
+    await page.locator('.item', { hasText: 'پاک کردنِ همه‌چیز' }).getByRole('button').click();
+    await app.sheet.getByRole('textbox').fill('پاک کن');
+    await app.pick('همه را پاک کن');
+    await page.getByRole('button', { name: 'شروع کن' }).waitFor();
+    assert.deepEqual(await onDisk(), []);
+  },
+
   /** Beside every heading and in every sheet there is a small "i", and its bubble says what that part is for. */
   async info({ open }) {
     const app = await open();
@@ -1430,9 +1590,12 @@ const scenarios = {
         assert.ok(box.x >= 8 && box.x + box.width <= view[0] * zoom - 8 && box.y >= 8 && box.y + box.height <= view[1] * zoom - 8, `${where}, ${name}: the bubble is at ${JSON.stringify(box)} in ${view}`);
         assert.deepEqual(await page.evaluate(audit), [], `${where}, ${name}`);
         seen.add(name);
-        // On a button of the bar or of the sheet, whichever is there. It must not be pressed by this.
-        const other = await (inSheet ? app.sheet.locator('.round').first() : page.locator('.nav .add')).boundingBox();
-        await page.mouse.click(other.x + other.width / 2, other.y + other.height / 2);
+        // On a button that the bubble does not lie over. It must not be pressed by this.
+        const others = await (inSheet ? app.sheet.locator('.round, .main, .tile, .chip, .plain') : page.locator('.nav :is(.add, .tab), .main-area button')).all();
+        const spots = (await Promise.all(others.map((o) => o.boundingBox()))).filter(Boolean).map((o) => [o.x + o.width / 2, o.y + o.height / 2]);
+        const spot = spots.find(([x, y]) => y > 0 && y < view[1] * zoom && (x < box.x || x > box.x + box.width || y < box.y || y > box.y + box.height));
+        assert.ok(spot, `${where}, ${name}: the bubble covers everything`);
+        await page.mouse.click(...spot);
         await bubble.waitFor({ state: 'detached' });
         assert.equal(await app.sheet.count(), inSheet, `${where}, ${name}: the tap went through`);
         assert.equal(await info.getAttribute('aria-expanded'), 'false');
@@ -1530,6 +1693,7 @@ const scenarios = {
     assert.ok(seen.size >= 24, `only ${seen.size} different ones`);
   },
 
+  /** Every page at every size: nothing sticks out, text is readable, targets are big enough for a finger. */
   async looks({ open }) {
     const pages = ['home', 'spending', 'spending?k=in', 'budget', 'accounts', 'settings'];
     const sizes = [[360, 740], [390, 844], [768, 1024], [900, 700], [1440, 900]].filter(([width]) => !WIDTHS.length || WIDTHS.includes(width));
@@ -1569,7 +1733,7 @@ const scenarios = {
       await app.tap('اول یک نمونه ببینم');
       await page.locator('.purse').waitFor();
       // Measured at rest: on its way in, a sheet is smaller than it is.
-      const settled = () => page.evaluate(() => Promise.all(document.querySelector('dialog[open]').getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))).then(() => {}));
+      const settled = () => page.evaluate(() => Promise.all([...document.querySelectorAll('dialog[open]')].at(-1).getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))).then(() => {}));
       const check = async (where) => {
         await page.waitForFunction(() => !document.querySelector('dialog[data-leaving]'));
         const found = await page.evaluate(audit);
@@ -1685,6 +1849,25 @@ const scenarios = {
       await app.tap('تغییر');
       await settled();
       await check('what is connected');
+      await page.keyboard.press('Escape');
+
+      await app.tap('بنویس', true);
+      await settled();
+      await check('a note');
+      const picture = await pictureFrom(page);
+      await app.sheet.getByRole('textbox').fill(`${'صفحه وسطِ راه پرید. '.repeat(30)}\n${'x'.repeat(90)}`);
+      await app.sheet.getByLabel('عکس بگذار').setInputFiles(Array(8).fill(picture));
+      await app.sheet.locator('.shot').nth(7).waitFor();
+      await settled();
+      await check('a note, with pictures');
+      await app.pick('ثبت');
+      await app.sheet.waitFor({ state: 'detached' });
+      await page.locator('.toast').waitFor({ state: 'detached' });
+      await page.getByText('فایل را کجا بگذارم؟').click();
+      await check('settings, with a note');
+      await page.locator('.told-as').click();
+      await settled();
+      await check('an old note');
     }
   },
 };
@@ -1694,7 +1877,8 @@ function audit() {
   const found = [];
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth) found.push(`scrolls sideways by ${root.scrollWidth - root.clientWidth}px`);
-  const scope = document.querySelector('dialog[open]') ?? document.body;
+  // The one on top, when there are two.
+  const scope = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
   const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
   const known = new Map();
   const parse = (c) => {
