@@ -245,6 +245,13 @@ describe('the day and the time', () => {
     expect(when('0104-00:10', '1405-01-03')).toEqual(['1405-01-04', '00:10']);
     expect(when('0105-10:00', '1405-01-03')).toEqual(['1404-01-05', '10:00']);
   });
+  test('two digits for the year are never one of long ago', () => {
+    expect(when('99/12/25 12:11')).toEqual(['1399-12-25', '12:11']);
+    expect(when('04/12/25 12:11')).toEqual(['1404-12-25', '12:11']);
+    // Somebody writes the day first, or counts the years in another way. That day would lie before everything.
+    expect(when('08/10/05 12:11')).toEqual([null, '12:11']);
+    expect(when('26/12/23 12:11')).toEqual([null, '12:11']);
+  });
   test('a day that is still to come is not when it happened', () => {
     expect(when('سررسید 1406/02/01')).toEqual([null, null]);
     expect(when('سررسید 1406/02/01\n1405/10/05')).toEqual(['1405-10-05', null]);
@@ -577,6 +584,8 @@ describe('sorting what was pasted', () => {
   });
   test('an item that was deleted stays away', () => {
     expect(sort(SIGNED, [feedFrom(SIGNED)], [txn({ sms: [keyOf(SIGNED)], deleted: true })])).toMatchObject({ fresh: [], old: 1 });
+    // One that has given its message to another item does not know it any more.
+    expect(sort(SIGNED, [feedFrom(SIGNED)], [txn({ id: `sms-${keyOf(SIGNED)}`, deleted: true })])).toMatchObject({ fresh: [{}], old: 0 });
   });
   test('a message that was skipped is not asked about again', () => {
     expect(sort(SIGNED, [], [], [keyOf(SIGNED)])).toMatchObject({ unknown: [], old: 1 });
@@ -712,6 +721,22 @@ describe('what is written down', () => {
     expect(entriesOf([both[0]!], [{ ...own, sms: ['b'], toLeft: 9_000_000 }], at)).toMatchObject({ add: [], change: [[{}, { sms: ['a', 'b'] }]] });
     // The same sum sent once more is a new item.
     expect(entriesOf([got('c', one, 'out', 5_000_000)], [{ ...own, sms: ['a'] }], at).add).toHaveLength(1);
+  });
+
+  test('and learns from them what the bank kept on the way', () => {
+    const own = txn({ kind: 'move', toId: 'two', amount: 5_000_000 });
+    const both = [got('a', one, 'out', 5_009_000), got('b', two, 'in', 5_000_000)];
+    const learned = { sms: ['a', 'b'], day: '1405-10-05', time: '12:00', fee: 9_000, categoryId: MISC_ID };
+    expect(entriesOf(both, [own], at)).toEqual({ add: [], change: [[own, learned]] });
+    expect(entriesOf([...both].reverse(), [own], at)).toEqual({ add: [], change: [[own, learned]] });
+    expect(entriesOf([both[0]!], [{ ...own, sms: ['b'], toLeft: 9_000_000 }], at)).toMatchObject({ add: [], change: [[{}, { ...learned, sms: ['a', 'b'] }]] });
+    // Another sum that is only a little larger does not take the place of the right one.
+    const near = [got('x', one, 'out', 5_040_000, '1405-10-05', '10:00'), got('a', one, 'out', 5_000_000)];
+    expect(entriesOf(near, [own], at)).toMatchObject({ add: [{ id: 'sms-x', kind: 'out' }], change: [[{}, { sms: ['a'] }]] });
+    // Only a move has a fee, only one that nobody has written down, and no more than a fee can be.
+    expect(entriesOf([both[0]!], [txn({ amount: 5_000_000, categoryId: 'cat-food' })], at).add).toHaveLength(1);
+    expect(entriesOf([both[0]!], [{ ...own, fee: 5_000 }], at).add).toHaveLength(1);
+    expect(entriesOf([got('a', one, 'out', 5_110_000)], [own], at).add).toHaveLength(1);
   });
 
   test('money that leaves one own account and arrives in another is one move', () => {

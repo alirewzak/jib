@@ -1,4 +1,5 @@
-import { CASH_ID, DEFAULT_CATEGORIES, type Past, type Rec } from './model.ts';
+import { CASH_ID, DEFAULT_CATEGORIES, type Past, type Person, type Rec, type Txn } from './model.ts';
+import { sameThings } from './sms.ts';
 
 const KEEP = 5;
 
@@ -34,40 +35,118 @@ const DEFAULTS: ReadonlySet<string> = new Set(DEFAULT_CATEGORIES.map((c) => c.id
 const untouched = (r: Rec): boolean =>
   !r.past && !r.deleted && (r.type === 'category' ? DEFAULTS.has(r.id) : r.type === 'account' && r.id === CASH_ID && r.opening === 0);
 
+/** What it was made from. */
+const before = (r: Rec): Version => r.past?.[0] ?? { updatedAt: 0, by: '' };
+
 /**
  * Which version stays comes first. What somebody did comes before what the app did, or starting again would undo all of it. Cash
- * that nobody counted begins with the first of two starts, because what was paid from it counts from then on.
+ * that nobody counted begins with the first of two starts, because what was paid from it counts from then on. Two devices may also
+ * have made the same of something at the same time: then the one stays that was made from the later version.
  */
 function staysFirst(a: Rec, b: Rec): number {
   const byApp = untouched(a);
   if (byApp !== untouched(b)) return byApp ? 1 : -1;
   const [x, y] = byApp && a.type === 'account' && b.type === 'account' ? [a.openedAt, b.openedAt] : ['', ''];
-  return x < y ? -1 : x > y ? 1 : newestFirst(a, b);
+  return x < y ? -1 : x > y ? 1 : newestFirst(a, b) || newestFirst(before(a), before(b));
 }
 
+/** What messages told about an item, when somebody has changed it since on a device that had not heard of them. */
+function toldTo(win: Rec, lose: Rec): Partial<Txn> | null {
+  if (win.type !== 'txn' || lose.type !== 'txn' || win.deleted) return null;
+  const [own, more] = [win.sms ?? [], lose.sms ?? []];
+  const same = win.kind === lose.kind && win.accountId === lose.accountId && win.toId === lose.toId && win.amount === lose.amount;
+  if (!same || more.length <= own.length || !own.every((key) => more.includes(key))) return null;
+  const { sms, day, time, toAt } = lose;
+  return { sms, day, time, toAt, left: win.left ?? lose.left, toLeft: win.toLeft ?? lose.toLeft } as Partial<Txn>;
+}
+
+const sameHistory = (a: Rec, b: Rec): boolean =>
+  same(a, b) && (a.past ?? []).length === (b.past ?? []).length && (a.past ?? []).every((p, i) => same(p, b.past![i]!));
+
 function join(a: Rec, b: Rec): Rec {
+  if (sameHistory(a, b)) return a;
   const [win, lose] = staysFirst(a, b) <= 0 ? [a, b] : [b, a];
   // There is nothing in it to be kept, and with an earlier version the other one would look as if somebody had changed it.
   if (untouched(lose)) return win;
   const past = pastOf(win, ...(win.past ?? []), ...(lose.past ?? []), asPast(lose));
-  return past.length ? { ...win, past } : win;
+  const joined = past.length ? { ...win, past } : win;
+  const told = toldTo(win, lose);
+  return told ? touch(joined, told, win.by, 0) : joined;
+}
+
+type Records = Map<string, Rec>;
+
+/** What a device knew before: its items, and what it made of which message. */
+function knownTo(list: readonly Rec[]): { has: (t: Txn) => boolean; hasSeen: (told: Txn) => boolean } {
+  const ids = new Set(list.map((r) => r.id));
+  const seen = new Set(list.flatMap((r) => (r.type === 'txn' ? (r.sms ?? []).map((key) => `${r.kind} ${key}`) : [])));
+  return { has: (t) => ids.has(t.id), hasSeen: (told) => told.sms!.every((key) => seen.has(`${told.kind} ${key}`)) };
+}
+
+/** One purchase that each device knows in its own way is not two. */
+function unite(records: Records, mine: readonly Rec[], theirs: readonly Rec[]): void {
+  const both = [knownTo(mine), knownTo(theirs)];
+  const strangers = (byHand: Txn, told: Txn): boolean => {
+    const [one, other] = both.filter((d) => d.has(byHand));
+    return !other && !one!.hasSeen(told);
+  };
+  for (const { stay, go } of sameThings([...records.values()].filter((r) => r.type === 'txn'), strangers)) {
+    const [last] = [...stay.map(([t]) => t), ...go].sort(newestFirst) as [Rec];
+    // The same stamp on both devices, because both make the same of it.
+    const at = last.updatedAt + 1;
+    for (const [t, patch] of stay) records.set(t.id, touch(t, patch, last.by, at));
+    // The message belongs to another one now.
+    for (const t of go) records.set(t.id, touch(t, { deleted: true, sms: undefined }, last.by, at));
+  }
+}
+
+/** What was thrown away on one device while the other one went on using it comes back, and so do people who were on the list of only one. */
+function bringBack(records: Records): void {
+  const live = [...records.values()].filter((r) => !r.deleted);
+  const back = <R extends Rec>(r: R, patch: Partial<R>): void => void records.set(r.id, touch(r, patch, r.by, 0));
+  const people = new Map<string, Set<string>>();
+  for (const r of live) {
+    if (r.type !== 'txn' && r.type !== 'feed') continue;
+    const shared = r.type === 'txn' ? r.shared : undefined;
+    for (const id of [r.accountId, r.type === 'txn' ? r.toId : undefined, shared?.group]) {
+      const used = id ? records.get(id) : undefined;
+      if (used?.deleted) back(used, { deleted: undefined });
+    }
+    if (shared) people.set(shared.group, new Set([...(people.get(shared.group) ?? []), ...Object.keys(shared.paid), ...Object.keys(shared.parts)]));
+  }
+  for (const [id, needed] of people) {
+    const group = records.get(id);
+    if (group?.type !== 'group') continue;
+    for (const p of group.people) needed.delete(p.id);
+    const lost = (group.past ?? []).flatMap((p) => (p.people ?? []) as Person[]).filter((p) => needed.delete(p.id));
+    if (lost.length) back(group, { people: [...group.people, ...lost] });
+  }
 }
 
 export interface Merged { records: Rec[]; added: number; changed: number }
 
-/** Joins two copies of the data. For each record the newer version stays, so both devices end up with the same result. */
+/**
+ * Joins two copies of the data. For each record the newer version stays. After that it is put right what does not fit together,
+ * because neither device knew what the other one did. Both devices end up with the same result.
+ */
 export function merge(mine: readonly Rec[], theirs: readonly Rec[]): Merged {
-  const result = new Map(mine.map((r) => [r.id, r]));
+  const own = new Map(mine.map((r) => [r.id, r]));
+  const records: Records = new Map(own);
+  for (const r of theirs) {
+    const known = own.get(r.id);
+    records.set(r.id, known ? join(known, r) : r);
+  }
+  unite(records, mine, theirs);
+  bringBack(records);
+
   let added = 0;
   let changed = 0;
-  for (const r of theirs) {
-    const own = result.get(r.id);
-    const joined = own ? join(own, r) : r;
-    if (!own) added += r.deleted ? 0 : 1;
-    else if (!same(own, joined) && !untouched(joined)) changed++;
-    result.set(r.id, joined);
+  for (const r of records.values()) {
+    const known = own.get(r.id);
+    if (!known) added += r.deleted ? 0 : 1;
+    else if (known !== r && !same(known, r) && !untouched(r)) changed++;
   }
-  return { records: [...result.values()], added, changed };
+  return { records: [...records.values()], added, changed };
 }
 
 /** Text that is equal for equal data, whatever the order of its keys. */

@@ -67,7 +67,11 @@ describe('the password never gets into the name of the shop', () => {
     ['خرید\nکافه آفتاب ۷۳۵۱\nمبلغ 500,000\nرمز پویا'],
     ['رمز پویای خرید از کافه آفتاب 735160 است، مبلغ 500,000 ریال'],
     ['خرید از کافه آفتاب\nمبلغ: 500,000 ریال\nکد 735160'.replace('کد', 'رمز/کد')],
-  ])('%s', (text) => expect(hintOf(text)).toEqual({ shop: 'کافه آفتاب', amount: 500_000 }));
+  ])('%s', (text) => {
+    expect(hintOf(text)).toEqual({ shop: 'کافه آفتاب', amount: 500_000 });
+    // The same after the phone has taken it out.
+    expect(hintOf(text.replace(/[\d۰-۹]{4,}/g, ''))).toEqual({ shop: 'کافه آفتاب', amount: 500_000 });
+  });
 
   test('nothing is left when the line begins with it', () => {
     for (const text of ['پذیرنده: 735160 کافه آفتاب\nمبلغ: 500,000 ریال\nرمز پویا', 'خرید از رمز 735160 مبلغ 500,000 ریال']) expect(JSON.stringify(hintOf(text))).not.toContain('735160');

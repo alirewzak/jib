@@ -143,10 +143,18 @@ export function usualGroup(groups: readonly Group[], items: readonly Txn[]): Gro
 export const namesIn = (text: string): string[] =>
   [...new Set(text.split(/[،,؛;\n]| و(?: |$)/).map((name) => name.replace(/\s+/g, ' ').trim()).filter(Boolean))];
 
-/** Somebody who is known from another group stays the same person, unless that person is already here. */
-export function personFor(name: string, groups: readonly Group[], here: readonly Person[], newId: () => string): Person {
-  const known = groups.flatMap((g) => g.people).find((p) => p.id !== ME && p.name === name && !here.some((h) => h.id === p.id));
-  return { id: known?.id ?? newId(), name };
+/**
+ * Somebody who is known from another group stays the same person, unless that person is already here. Whoever is new gets an id made
+ * of the name: two devices that do not know of each other yet call the same person the same.
+ */
+export function personFor(typed: string, groups: readonly Group[], here: readonly Person[], newId: () => string): Person {
+  const name = typed.replace(/[يى]/g, 'ی').replace(/ك/g, 'ک');
+  const all = groups.flatMap((g) => g.people);
+  const known = all.find((p) => p.id !== ME && p.name === name && !here.some((h) => h.id === p.id));
+  if (known) return { id: known.id, name };
+  const id = `p-${name}`;
+  // Somebody who was called like that once may have another name by now.
+  return { id: [...all, ...here].some((p) => p.id === id) ? newId() : id, name };
 }
 
 /** The whole account in words, for the others to read. */

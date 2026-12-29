@@ -108,20 +108,23 @@ const BARE = new RegExp(`${alone('کد')}(?: شما)? ?:? ?\\d{4,8}(?![\\d,٬،]
 /** Between the word for a password and a number: what says that the number is something else. */
 const NOT_CODE = new RegExp(`مبلغ|حساب|کارت|سپرده|شماره|شبا|${BALANCE}|(?!همراه ?بانک)(?:${NAMING})|(?:^|\\s)(?:از|به) ?:?$`, 'u');
 
+/** Whether a number in a message that speaks of a password is that password. `nameless` tells that it may also stand without any word beside it. */
+function isCode(t: Token, nameless: boolean): boolean {
+  if (!/^\d{4,8}$/.test(t.raw) || t.unit || t.sign) return false;
+  const parts = t.label.split(SECRET);
+  if (parts.length > 1) return !NOT_CODE.test(parts.at(-1)!);
+  if ([...t.label.matchAll(KEYS)].at(-1)?.[0] === 'کد') return true;
+  // Four digits may as well be the last ones of a card.
+  return t.kind === null && t.raw.length > 4 && nameless;
+}
+
 /** One-time passwords are never looked at any further. A purchase may speak of one too, but then the password itself is not in it. */
 function isSecret(text: string): boolean {
   const s = even(text).replaceAll(UNSEEN, '');
   const [named, warned] = [SECRET.test(s), WARNS.test(s)];
   const moved = HAS_BALANCE.test(s) || HAS_SIGN.test(s);
   if (!moved && (named || (BARE.test(s) && !STRONG.test(s) && !PLAIN.test(s)))) return true;
-  return (named || warned) && parse(text).tokens.some((t) => {
-    if (!/^\d{4,8}$/.test(t.raw) || t.unit || t.sign) return false;
-    const parts = t.label.split(SECRET);
-    if (parts.length > 1) return !NOT_CODE.test(parts.at(-1)!);
-    if ([...t.label.matchAll(KEYS)].at(-1)?.[0] === 'کد') return true;
-    // Without any word beside it. Four digits may as well be the last ones of a card.
-    return t.kind === null && t.raw.length > 4 && (named || !moved);
-  });
+  return (named || warned) && parse(text).tokens.some((t) => isCode(t, named || !moved));
 }
 
 /* ---- Days and times ---- */
@@ -151,6 +154,9 @@ const NAMED_BEFORE = new RegExp(`(?:${KEYS.source})[^\\p{L}\\d\\n]{0,4}$`, 'u');
 
 const pad = (n: string | number): string => String(n).padStart(2, '0');
 
+/** Two digits stand for one of so many last years. */
+const OLDEST = 20;
+
 /** A day without its year is the last one that has been. Tomorrow still counts, because clocks differ. */
 function dayOf(date: { y?: string; m: string; d: string }, today: Day): Day | null {
   const last = addDays(today, 1);
@@ -167,7 +173,9 @@ function dayOf(date: { y?: string; m: string; d: string }, today: Day): Day | nu
   if (date.y?.length === 4) return inYear(Number(date.y));
   if (date.y) {
     const year = thisYear - (thisYear % 100) + Number(date.y);
-    return inYear(year > thisYear + 1 ? year - 100 : year);
+    const last = year > thisYear + 1 ? year - 100 : year;
+    // Too long ago for a message: whoever wrote this means something else by it.
+    return last < thisYear - OLDEST ? null : inYear(last);
   }
   // The 30th of the last month comes only every few years.
   for (let back = 0; back < 6; back++) {
@@ -572,19 +580,22 @@ export interface Hint { shop: string; amount: Rial }
 const KIND = /خرید|پرداخت|انتقال|حواله|پایا|ساتنا|تراکنش|عملیات|کارت به کارت|اینترنتی?|[آا]نلاین|وجه|کالا|خدمات|قبض|شارژ/gu;
 const LABELLED = /(?:^|\n)[^\p{L}\d\n]*(?:نام )?(?:فروشگاه|پذیرنده|فروشنده|گیرنده|مقصد|بابت) ?: ?(?<shop>[^\n]+)/u;
 const SPOKEN = /(?:خرید|پرداخت|انتقال)(?: [^\s\d:]+)? (?:از|به) (?!مبلغ|حساب|کارت|شماره)(?<shop>[^\n]+?)(?= ?(?:(?:به |با )?مبلغ|[،؛,:]|\d{1,3}[,٬،]\d|\n|$))/u;
-/** Where the password may begin. A shop can be called "24", but four digits in a row are rather the password than a name. */
-const PRIVATE = new RegExp(`(?: (?:با|و))?[^\\p{L}\\d]*(?:${CODE}|${alone('کد')}|\\d{4})`, 'iu');
+/**
+ * Where a name ends, because the password may begin, or because the sentence ends. A shop can be called "24", but four digits in a row
+ * are rather the password than a name.
+ */
+const NAME_ENDS = new RegExp(`(?: (?:با|و))?[^\\p{L}\\d]*(?:${CODE}|${alone('کد|است|می ?باشد')}|\\d{4})`, 'iu');
 /** The name as it should be seen: Persian letters, and without the one letter that is left of a word that was cut off. */
 const nameOf = (part: string): string => words(part.replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N})]+$/gu, '').replace(/ \p{L}$/u, '');
 
 export function hintOf(text: string): Hint | null {
   if (!isSecret(text)) return null;
   const p = parse(text);
-  const amount = guessAmount(p.tokens.filter((t) => !SECRET.test(t.label)));
+  const amount = guessAmount(p.tokens.filter((t) => !isCode(t, true)));
   if (!amount) return null;
   const s = even(text);
   /** A place in the one spelling is the same place in the text as it was written. Nothing of the password is ever part of a name. */
-  const nameAt = ([from, to]: readonly [number, number]): string => nameOf(text.slice(from, from + (PRIVATE.exec(s.slice(from, to))?.index ?? to - from)));
+  const nameAt = ([from, to]: readonly [number, number]): string => nameOf(text.slice(from, from + (NAME_ENDS.exec(s.slice(from, to))?.index ?? to - from)));
   const inWords = (re: RegExp): readonly [number, number] | undefined => new RegExp(re.source, 'du').exec(s)?.indices!.groups!.shop;
   let end = -1;
   const ownLine = (): readonly [number, number] | undefined => s.split('\n').map((line) => {
@@ -713,7 +724,8 @@ export function sortOut(text: string, { feeds, txns, skipped, today }: {
   const known = new Set(skipped);
   for (const t of txns) {
     for (const key of t.sms ?? []) known.add(key);
-    if (t.id.startsWith('sms-')) known.add(t.id.slice(4));
+    // One that was put away because another item took its message has none. It is known there.
+    if (t.id.startsWith('sms-') && !(t.deleted && !t.sms)) known.add(t.id.slice(4));
   }
   const result: Sorted = { fresh: [], unknown: [], old: 0, secrets: 0, other: 0 };
   /** What the last passwords were for, and how many messages have come since. */
@@ -771,7 +783,13 @@ export type NewTxn = Omit<Txn, 'type' | 'updatedAt' | 'by' | 'createdAt'>;
 interface Moment { day: Day; time: string }
 
 const FIRST_DAY = '1400-01-01';
-const minuteOf = ({ day, time }: Moment): number => daysBetween(FIRST_DAY, day) * 1_440 + Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+/** There are only so many days, and each of them is asked for thousands of times. */
+const minuteAt = new Map<Day, number>();
+function minuteOf({ day, time }: Moment): number {
+  let start = minuteAt.get(day);
+  if (start === undefined) minuteAt.set(day, start = daysBetween(FIRST_DAY, day) * 1_440);
+  return start + Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+}
 const apart = (a: Moment, b: Moment): number => Math.abs(minuteOf(a) - minuteOf(b));
 
 /** Those from place `i` on that are no later than this minute, in a list that is in the order of time. */
@@ -979,7 +997,78 @@ function hasSide(t: Txn, side: Way): boolean {
 /** When a move arrived, if that was not in the minute in which it left. */
 const arrivedAt = (into: Moment, out: Moment): string | undefined => (apart(into, out) ? `${into.day} ${into.time}` : undefined);
 
+/** Whether the bank may have kept so much of a transfer. */
+const canBeFee = (fee: Rial, amount: Rial): boolean => fee >= 0 && fee <= HIGHEST_FEE && fee < amount * FEE_SHARE;
+
 const filled = <T extends object>(item: T): T => Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) as T;
+const nearest = <T extends Moment>(list: readonly T[], to: Moment): T | undefined => [...list].sort((a, b) => apart(a, to) - apart(b, to))[0];
+
+/** What was written down without its message takes that. An item takes one, and a move takes one for each side. */
+function handOut(live: readonly Txn[], nameFor: (h: Half) => Partial<Txn>) {
+  const changes = new Map<string, [Txn, Partial<Txn>]>();
+  const change = (t: Txn, patch: Partial<Txn>): void => void changes.set(t.id, [t, { ...changes.get(t.id)?.[1], ...patch }]);
+  const used = new Set<string>();
+
+  /** Whoever writes a move down may not know that the bank keeps a fee. */
+  const takes = (t: Txn, h: Half, withFee: boolean): boolean => {
+    const more = h.amount - t.amount;
+    const same = more === 0 || (t.kind === 'move' && h.kind === 'out' && (t.fee ? more === t.fee : withFee && canBeFee(more, h.amount)));
+    if (!same || used.has(`${t.id} ${h.kind}`) || !near(t, h)) return false;
+    if (t.kind !== 'move') return t.kind === h.kind && t.accountId === h.accountId && !t.sms?.length && !HIDDEN.test(t.id);
+    return !h.fee && !hasSide(t, h.kind) && (h.kind === 'in' ? t.toId : t.accountId) === h.accountId;
+  };
+  const give = (t: Txn, h: Half): void => {
+    const arrived = t.kind === 'move' && h.kind === 'in';
+    const now = { ...t, ...changes.get(t.id)?.[1] };
+    const keys = now.sms ?? [];
+    // The bank knows better when it was. A move has the time of the side the money left, as soon as that is told, and remembers when it arrived.
+    const knows = h.timed && !(arrived && (hasSide(t, 'out') || used.has(`${t.id} out`)));
+    const moment = `${h.day} ${h.time}`;
+    const toAt = arrived && h.timed ? (knows ? moment : arrivedAt(h, now)) : undefined;
+    used.add(`${t.id} ${h.kind}`);
+    change(t, {
+      sms: arrived ? [...keys, h.key] : [h.key, ...keys],
+      ...(h.left === undefined ? {} : arrived ? { toLeft: h.left } : { left: h.left }),
+      ...(knows ? { day: h.day, time: h.time } : {}),
+      ...(toAt ? { toAt } : knows && now.toAt === moment ? { toAt: undefined } : {}),
+      ...(t.kind === 'move' && h.kind === 'out' && !t.fee && h.amount > t.amount ? { fee: h.amount - t.amount, categoryId: MISC_ID } : {}),
+      // What the user has said stays.
+      ...(t.kind === 'move' || (h.fee && t.categoryId) ? {} : Object.fromEntries(Object.entries(nameFor(h)).filter(([key]) => !t[key as keyof Txn]))),
+    });
+  };
+  // Among the items of years only a few have the right amount: just the same, or a little less in a move without a fee.
+  const [byAmount, feeless]: [Map<Rial, Txn[]>, Map<number, Txn[]>] = [new Map(), new Map()];
+  const put = (map: Map<number, Txn[]>, key: number, t: Txn): void => void (map.get(key)?.push(t) ?? map.set(key, [t]));
+  const stepOf = (amount: Rial): number => Math.floor(amount / HIGHEST_FEE);
+  for (const t of live) {
+    if (t.kind !== 'move' ? t.sms?.length : (t.sms?.length ?? 0) > 1) continue;
+    for (const amount of new Set([t.amount, t.amount + (t.fee ?? 0)])) put(byAmount, amount, t);
+    if (t.kind === 'move' && !t.fee) put(feeless, stepOf(t.amount), t);
+  }
+  const candidates = (h: Half | undefined, withFee: boolean): readonly Txn[] =>
+    !h ? [] : withFee ? [0, 1].flatMap((less) => feeless.get(stepOf(h.amount) - less) ?? []) : byAmount.get(h.amount) ?? [];
+  /**
+   * Gives out what fits, those first that are the closest to each other, and tells what is left. An amount that is just the same
+   * goes before one that has a fee in it. What came with one item (`halvesOf`) goes to one item, or stays where it is.
+   */
+  const giveOut = <T extends Moment>(list: readonly T[], halvesOf: (x: T) => readonly Half[], may: (t: Txn, x: T) => boolean = () => true): T[] => {
+    const left = new Set(list);
+    for (const withFee of [false, true]) {
+      const pairs = [...left].flatMap((x) => {
+        const halves = halvesOf(x);
+        const fits = (t: Txn): boolean => halves.every((h) => takes(t, h, withFee));
+        return candidates(halves[0], withFee).filter((t) => fits(t) && may(t, x)).map((t) => ({ x, t, halves, fits, far: apart(t, x) }));
+      });
+      for (const { x, t, halves, fits } of pairs.sort((a, b) => a.far - b.far)) {
+        if (!left.has(x) || !fits(t)) continue;
+        for (const h of halves) give(t, h);
+        left.delete(x);
+      }
+    }
+    return [...left];
+  };
+  return { changes, change, giveOut };
+}
 
 /**
  * Turns messages into items. What is already written down only takes the message, and the two halves of a transfer become one move.
@@ -988,40 +1077,10 @@ const filled = <T extends object>(item: T): T => Object.fromEntries(Object.entri
 export function entriesOf(fresh: readonly Found[], txns: readonly Txn[], at: Moment, categories: readonly Category[] = []): { add: NewTxn[]; change: [Txn, Partial<Txn>][] } {
   const live = txns.filter((t) => !t.deleted);
   const add: NewTxn[] = [];
-  const changes = new Map<string, [Txn, Partial<Txn>]>();
-  const change = (t: Txn, patch: Partial<Txn>): void => void changes.set(t.id, [t, { ...changes.get(t.id)?.[1], ...patch }]);
-  /** An item takes one message; a move takes one for each side. */
-  const used = new Set<string>();
-  const nearest = <T extends Moment>(list: readonly T[], to: Moment): T | undefined => [...list].sort((a, b) => apart(a, to) - apart(b, to))[0];
   const nameFor = (h: Half): Partial<Txn> =>
     h.fee ? { categoryId: MISC_ID, note: FEE_NOTE } : h.shop && h.kind === 'out' ? filled({ note: h.shop, categoryId: usualOf(h.shop, live, categories) }) : {};
-
-  const takes = (t: Txn, h: Half): boolean => {
-    const whole = t.amount + (t.kind === 'move' && h.kind === 'out' ? t.fee ?? 0 : 0);
-    if ((t.amount !== h.amount && whole !== h.amount) || used.has(`${t.id} ${h.kind}`) || !near(t, h)) return false;
-    if (t.kind !== 'move') return t.kind === h.kind && t.accountId === h.accountId && !t.sms?.length && !HIDDEN.test(t.id);
-    return !h.fee && !hasSide(t, h.kind) && (h.kind === 'in' ? t.toId : t.accountId) === h.accountId;
-  };
-  const left = halvesOf(fresh, at).filter((h) => {
-    const t = nearest(live.filter((x) => takes(x, h)), h);
-    if (!t) return true;
-    const arrived = t.kind === 'move' && h.kind === 'in';
-    const now = { ...t, ...changes.get(t.id)?.[1] };
-    const keys = now.sms ?? [];
-    // The bank knows better when it was. A move has the time of the side the money left, as soon as that is told, and remembers when it arrived.
-    const knows = h.timed && !(arrived && (hasSide(t, 'out') || used.has(`${t.id} out`)));
-    const toAt = arrived && h.timed ? (knows ? `${h.day} ${h.time}` : arrivedAt(h, now)) : undefined;
-    used.add(`${t.id} ${h.kind}`);
-    change(t, {
-      sms: arrived ? [...keys, h.key] : [h.key, ...keys],
-      ...(h.left === undefined ? {} : arrived ? { toLeft: h.left } : { left: h.left }),
-      ...(knows ? { day: h.day, time: h.time } : {}),
-      ...(toAt ? { toAt } : {}),
-      // What the user has said stays.
-      ...(t.kind === 'move' || (h.fee && t.categoryId) ? {} : Object.fromEntries(Object.entries(nameFor(h)).filter(([key]) => !t[key as keyof Txn]))),
-    });
-    return false;
-  });
+  const { changes, change, giveOut } = handOut(live, nameFor);
+  const left = giveOut(halvesOf(fresh, at), (h) => [h]);
 
   /** Earlier messages without a name may be the other half of what has come now. */
   const waiting = live.filter((t): t is Txn & { kind: Way } => Boolean(t.sms?.length) && isUnnamed(t));
@@ -1036,9 +1095,8 @@ export function entriesOf(fresh: readonly Found[], txns: readonly Txn[], at: Mom
     while (start < others.length && others[start]!.minute < minute - TOGETHER) start++;
     const mates = h.fee ? [] : until(others, start, minute + TOGETHER).filter((o) => {
       if (o.x.kind === h.kind || o.x.accountId === h.accountId || done.has(o.x)) return false;
-      const fee = feeOf(h, o.x);
       const later = (o.minute - minute) * (h.kind === 'out' ? 1 : -1);
-      return fee >= 0 && fee <= HIGHEST_FEE && fee < Math.max(h.amount, o.x.amount) * FEE_SHARE && later >= -CLOCKS && later <= TOGETHER;
+      return canBeFee(feeOf(h, o.x), Math.max(h.amount, o.x.amount)) && later >= -CLOCKS && later <= TOGETHER;
     }).map((o) => o.x);
     const fee = Math.min(...mates.map((x) => feeOf(h, x)));
     const mate = nearest(mates.filter((x) => feeOf(h, x) === fee), h);
@@ -1078,4 +1136,100 @@ export function entriesOf(fresh: readonly Found[], txns: readonly Txn[], at: Mom
     });
   }
   return { add: add.sort((a, b) => minuteOf(a) - minuteOf(b)), change: [...changes.values()] };
+}
+
+/* ---- Two devices ---- */
+
+/** What the messages of an item told, once for each side that has one. */
+function halvesIn(t: Txn): Half[] {
+  const sides: readonly Way[] = t.kind === 'move' ? (['out', 'in'] as const).filter((side) => hasSide(t, side)) : t.sms?.length ? [t.kind] : [];
+  return sides.map((kind, i): Half => {
+    const into = t.kind === 'move' && kind === 'in';
+    const accountId = into ? t.toId! : t.accountId;
+    const [day, time] = momentIn(t, accountId).split(' ') as [Day, string];
+    return {
+      key: t.sms![i]!, kind, accountId, amount: t.amount + (into ? 0 : t.fee ?? 0), left: into ? t.toLeft : t.left,
+      shop: undefined, fee: t.kind === 'out' && t.note === FEE_NOTE, timed: true, day, time,
+    };
+  });
+}
+
+const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+/** Something written by hand keeps its place before what only a message has made. */
+const handFirst = (a: Txn, b: Txn): number => Number(a.id.startsWith('sms-')) - Number(b.id.startsWith('sms-')) || byId(a.id, b.id);
+/** The word of the user goes before what a message alone says, and the last word before an earlier one. */
+const tellsMore = (a: Txn, b: Txn): number => Number(isUnnamed(a)) - Number(isUnnamed(b)) || b.updatedAt - a.updatedAt || byId(b.by, a.by) || byId(a.id, b.id);
+
+/** All that is known of one thing: what the first one says, and what only the others know. */
+function allOf(first: Txn, others: readonly Txn[]): Partial<Txn> {
+  const same = others.filter((t) => t.kind === first.kind && t.accountId === first.accountId && t.toId === first.toId && t.amount === first.amount);
+  const or = <K extends keyof Txn>(key: K): Txn[K] | undefined => first[key] ?? same.find((t) => t[key] !== undefined)?.[key];
+  const { kind, accountId, toId, amount, day, time, sms, source, categoryId } = first;
+  return {
+    kind, accountId, toId, amount, day, time, sms, source, categoryId: source ? categoryId : or('categoryId'),
+    fee: or('fee'), note: or('note'), shared: or('shared'), early: or('early'), left: or('left'), toLeft: or('toLeft'), toAt: or('toAt'),
+  } as Partial<Txn>;
+}
+
+/** What becomes of items that belong together: some stay, changed or not, and the others go. */
+export interface Same { stay: [Txn, Partial<Txn>][]; go: Txn[] }
+
+/** Items that have messages in common, sorted out so that each message belongs to one of them, and none to nobody. */
+function sortTwins(items: readonly Txn[]): { stay: [Txn, Partial<Txn>][]; go: Txn[] } {
+  const used = new Set<string>();
+  const [whole, partly]: [Txn[], Txn[]] = [[], []];
+  for (const t of [...items].sort(tellsMore)) {
+    const free = t.sms!.every((key) => !used.has(key));
+    (free ? whole : partly).push(t);
+    if (free) for (const key of t.sms!) used.add(key);
+  }
+  const stay: [Txn, Partial<Txn>][] = [];
+  const go = new Set<Txn>();
+  for (const t of partly) {
+    // One device has tied it to another message than the other device did. The one that nobody else has is something by itself.
+    const alone = halvesIn(t).find((h) => !used.has(h.key));
+    if (!alone) {
+      go.add(t);
+      continue;
+    }
+    const { key, kind, accountId, amount, left, day, time } = alone;
+    used.add(key);
+    stay.push([t, { kind, accountId, amount, left, day, time, sms: [key], toId: undefined, toLeft: undefined, toAt: undefined, fee: undefined, categoryId: undefined, source: undefined }]);
+  }
+  for (const t of whole) {
+    const others = [...go].filter((o) => o.sms!.some((key) => t.sms!.includes(key)));
+    const [place] = [t, ...others].sort(handFirst) as [Txn];
+    stay.push([place, allOf(t, others)]);
+    go.delete(place);
+    if (place !== t) go.add(t);
+  }
+  return { stay, go: [...go] };
+}
+
+/**
+ * What two devices know of one and the same thing: one has it by hand and the other one by its message, or both have read that message.
+ * `strangers` tells that something by hand and what a message told were not on one device yet. Whoever saw them side by side knows that
+ * they are two.
+ */
+export function sameThings(txns: readonly Txn[], strangers: (byHand: Txn, told: Txn) => boolean): Same[] {
+  const live = txns.filter((t) => !t.deleted).sort((a, b) => byId(a.id, b.id));
+  const { changes, giveOut } = handOut(live, () => ({}));
+  const rest = giveOut(live.filter((t) => t.sms?.length), halvesIn, (t, told) => t.kind === told.kind && strangers(t, told));
+  // One side of a transfer, unless somebody has already called it something else.
+  giveOut(rest, halvesIn, (t, told) => t.kind !== told.kind && isUnnamed(told) && strangers(t, told));
+
+  const now = new Map(live.map((t) => [t.id, { ...t, ...changes.get(t.id)?.[1] } as Txn]));
+  const holders = new Map<string, string[]>();
+  for (const { id, sms } of now.values()) for (const key of sms ?? []) holders.set(key, [...(holders.get(key) ?? []), id]);
+  const groups = new Map<string, Set<string>>();
+  for (const ids of holders.values()) {
+    if (ids.length < 2) continue;
+    const group = new Set(ids.flatMap((id) => [...(groups.get(id) ?? [id])]));
+    for (const id of group) groups.set(id, group);
+  }
+  const before = new Map(live.map((t) => [t.id, t]));
+  return [...new Set(groups.values())].map((group) => {
+    const { stay, go } = sortTwins([...group].map((id) => now.get(id)!));
+    return { stay: stay.map(([t, patch]) => [before.get(t.id)!, patch]), go: go.map((t) => before.get(t.id)!) };
+  });
 }

@@ -217,9 +217,19 @@ describe('what is known before anything is asked', () => {
   test('the same person in two groups stays the same person', () => {
     const known = [{ ...group, people: [{ id: ME, name: 'من' }, { id: 'p7', name: 'سارا' }] }];
     expect(personFor('سارا', known, [], () => 'new')).toEqual({ id: 'p7', name: 'سارا' });
-    expect(personFor('رضا', known, [], () => 'new')).toEqual({ id: 'new', name: 'رضا' });
     // Two with one name in one group are two people.
-    expect(personFor('سارا', known, [{ id: 'p7', name: 'سارا' }], () => 'new')).toEqual({ id: 'new', name: 'سارا' });
+    const [second, third] = [personFor('سارا', known, [{ id: 'p7', name: 'سارا' }], () => 'new')].flatMap((p) => [p, personFor('سارا', known, [{ id: 'p7', name: 'سارا' }, p], () => 'new')]);
+    expect(new Set(['p7', second!.id, third!.id]).size).toBe(3);
+  });
+  test('somebody new is the same person on two devices that do not know of each other', () => {
+    const onPhone = personFor('رضا', [group], [{ id: ME, name: 'من' }], () => 'phone');
+    expect(personFor('رضا', [], [], () => 'laptop')).toEqual(onPhone);
+    // The keyboards of two devices may have different letters for the same name.
+    expect(personFor('علي اكبر', [], [], () => 'laptop')).toEqual(personFor('علی اکبر', [], [], () => 'phone'));
+    // Whoever had this name before and has another one by now is somebody else.
+    const renamed = [{ ...group, people: [{ id: ME, name: 'من' }, { ...onPhone, name: 'رضا احمدی' }] }];
+    expect(personFor('رضا', renamed, [], () => 'new')).toEqual({ id: 'new', name: 'رضا' });
+    expect(personFor('رضا', [], renamed[0]!.people, () => 'new')).toEqual({ id: 'new', name: 'رضا' });
   });
 });
 
