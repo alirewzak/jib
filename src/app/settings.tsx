@@ -29,7 +29,7 @@ export const PassField = ({ label, value, onChange, fresh = false, autoFocus = f
 );
 
 /** Lets the phone's password app keep the passcode under a clear name. */
-export const PassName = () => <input className="away" type="text" autoComplete="username" value="جیب" readOnly tabIndex={-1} aria-hidden="true" />;
+export const PassName = () => <input className="away" type="text" autoComplete="username" value="Jib" readOnly tabIndex={-1} aria-hidden="true" />;
 
 /** What is wrong with a new passcode, in words, or null. */
 export const passProblem = (one: string, two: string): string | null =>

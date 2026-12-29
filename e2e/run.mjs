@@ -1002,7 +1002,7 @@ const scenarios = {
     const next = mkdtempSync(join(tmpdir(), 'jib-e2e-'));
     cpSync('dist', next, { recursive: true });
     writeFileSync(join(next, 'sw.js'), readFileSync('dist/sw.js', 'utf8').replace(/const VERSION = '[^']+'/, "const VERSION = 'next'"));
-    writeFileSync(join(next, 'index.html'), readFileSync('dist/index.html', 'utf8').replace('<title>جیب</title>', '<title>جیبِ تازه</title>'));
+    writeFileSync(join(next, 'index.html'), readFileSync('dist/index.html', 'utf8').replace('<title>Jib</title>', '<title>Jib, new</title>'));
     const site = await own();
     const app = await open({ url: site.url });
     const { page } = app;
@@ -1011,10 +1011,10 @@ const scenarios = {
     site.root = next;
     await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
     await page.getByText('نسخه‌ی تازه آماده است.').waitFor();
-    assert.equal(await page.title(), 'جیب', 'changed under the hands of the user');
+    assert.equal(await page.title(), 'Jib', 'changed under the hands of the user');
     await app.tap('به‌روز کن');
     await page.getByLabel('رمز', { exact: true }).waitFor();
-    assert.equal(await page.title(), 'جیبِ تازه');
+    assert.equal(await page.title(), 'Jib, new');
     await app.unlock();
     await page.locator('.purse').waitFor();
     assert.equal(await app.pocket(), 20_500_000);
@@ -1035,11 +1035,14 @@ const scenarios = {
   async install({ open, site }) {
     const app = await open({ userAgent: IPHONE });
     await app.page.getByText('Add to Home Screen').waitFor();
+    await app.page.getByRole('heading', { name: 'جیب', exact: true }).waitFor();
     assert.equal(await app.button('شروع کن').count(), 0, 'data could be typed into Safari and be lost there');
     await app.tap('اول یک نمونه ببینم');
     await app.page.locator('.purse').waitFor();
     const manifest = await (await fetch(`${site.url}manifest.webmanifest`)).json();
     assert.equal(manifest.display, 'standalone');
+    // Outside, under its picture, it is called by its English name; inside it is the pocket.
+    assert.deepEqual([manifest.name, manifest.short_name, await app.page.title(), await app.page.locator('meta[name=apple-mobile-web-app-title]').getAttribute('content')], ['Jib', 'Jib', 'Jib', 'Jib']);
     for (const { src } of manifest.icons) assert.equal((await fetch(site.url + src)).status, 200);
     const shortcut = await open({ hash: '#/home?add' });
     await shortcut.start();
@@ -1533,11 +1536,42 @@ const scenarios = {
     await Promise.all(sizes.map(async ([width, height]) => {
       const app = await open({ width, height });
       const { page } = app;
+      /** Everything before the app opens, on a page of its own. */
+      const gate = async () => {
+        const at = async (where) => {
+          await page.waitForTimeout(1_500);
+          assert.deepEqual(await page.evaluate(audit), [], `${where} at ${width}`);
+        };
+        await at('the first page');
+        await app.tap('شروع کن');
+        await at('a passcode');
+        await page.getByLabel('رمز', { exact: true }).fill(PASS);
+        await page.getByLabel('تکرارِ رمز').fill(PASS);
+        await app.tap('بعدی');
+        await page.locator('.banks').getByRole('button', { name: 'سامان', exact: true }).click();
+        await at('the accounts');
+        await app.tap('تمام', true);
+        await app.leaveFace();
+        await page.reload();
+        await page.getByLabel('رمز', { exact: true }).waitFor();
+        await at('the lock');
+        await app.unlock();
+        await page.locator('.purse').waitFor();
+        await app.go('settings');
+        await at('settings with own numbers');
+      };
+      if (width < 700 || width === 1440) await gate();
+      const fresh = width < 700 || width === 1440 ? await open({ width, height }) : app;
+      return shown(fresh, width);
+    }));
+    async function shown(app, width) {
+      const { page } = app;
       await app.tap('اول یک نمونه ببینم');
       await page.locator('.purse').waitFor();
       // Measured at rest: on its way in, a sheet is smaller than it is.
       const settled = () => page.evaluate(() => Promise.all(document.querySelector('dialog[open]').getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))).then(() => {}));
       const check = async (where) => {
+        await page.waitForFunction(() => !document.querySelector('dialog[data-leaving]'));
         const found = await page.evaluate(audit);
         assert.deepEqual(found, [], `${where} at ${width}`);
       };
@@ -1578,6 +1612,29 @@ const scenarios = {
       await settled();
       await check('naming, from a shop');
       await page.keyboard.press('Escape');
+
+      await page.locator('.block', { hasText: 'دُنگی' }).locator('.row').first().click();
+      await page.locator('.group-head').waitFor();
+      await page.waitForTimeout(80);
+      await check('a group');
+      await page.locator('.nav .add').click();
+      await settled();
+      await check('a shared cost');
+      await app.type('480000');
+      await app.pick('چند نفر دادند');
+      await app.pick('سهم‌ها فرق دارد');
+      await settled();
+      await check('a shared cost, with own amounts');
+      await app.pick('صاف کردیم');
+      await settled();
+      await check('money given back');
+      await page.keyboard.press('Escape');
+      await app.button('تغییرِ اسم و آدم‌ها').click();
+      await settled();
+      await check('the people of a group');
+      await page.keyboard.press('Escape');
+      await app.go('home');
+      await page.locator('.purse').waitFor();
 
       await page.locator('.offer').getByRole('button', { name: 'وصل کن' }).click();
       await settled();
@@ -1628,7 +1685,7 @@ const scenarios = {
       await app.tap('تغییر');
       await settled();
       await check('what is connected');
-    }));
+    }
   },
 };
 
@@ -1690,9 +1747,26 @@ function audit() {
     if (size < 11.5) found.push(`tiny text ${size}px: ${el.textContent.trim().slice(0, 30)}`);
     if (el.scrollWidth > el.clientWidth + 1 && style.overflow === 'hidden' && style.textOverflow !== 'ellipsis') found.push(`cut: ${el.textContent.trim().slice(0, 30)}`);
   }
+  const inView = scope.querySelector('.sheet-body') ?? root;
+  // What scrolls is only seen down to the bar, or to the buttons at the end of a sheet, which stand on the keyboard.
+  const end = scope.querySelector('.sheet-foot') ?? (inView === root && innerWidth < 900 && document.querySelector('.nav'));
+  const from = inView === root ? 0 : inView.getBoundingClientRect().top;
+  const { left, right } = scope.getBoundingClientRect();
+  const to = Math.min(innerHeight, end ? end.getBoundingClientRect().top : innerHeight);
   for (const el of scope.querySelectorAll('button, a[href], input, select, summary')) {
     if (!visible(el) || el.closest('.away')) continue;
     const box = (el.closest('label') ?? el).getBoundingClientRect();
+    // Nothing may lie over it, not even something that cannot be seen: such a place does not answer to a finger. The cards of the wallet stand one
+    // before the other, the line of the amount is as wide as the sheet and has an "i" at its end, and a bubble lies over everything.
+    if (!el.closest('.card, .amount') && !document.querySelector('.about')) {
+      const mine = el.closest('label') ?? el;
+      for (const [x, y] of [[0.5, 0.5], [0.12, 0.5], [0.88, 0.5], [0.5, 0.12], [0.5, 0.88]]) {
+        const [px, py] = [box.left + box.width * x, box.top + box.height * y];
+        if (px < Math.max(0, left) || px >= Math.min(right, root.clientWidth) || (inView.contains(el) && !el.closest('.nav, .toast') && (py < from + 1 || py >= to - 1)) || py >= innerHeight || py < 0) continue;
+        const hit = document.elementFromPoint(px, py);
+        if (hit && !mine.contains(hit) && !hit.contains(mine)) found.push(`covered at ${Math.round(px)},${Math.round(py)} by ${hit.className.baseVal ?? hit.className}: ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30) || el.tagName}`);
+      }
+    }
     if (box.height < 39.5 || box.width < 39.5) found.push(`small target ${Math.round(box.width)}x${Math.round(box.height)}: ${(el.getAttribute('aria-label') ?? el.textContent).trim().slice(0, 30)}`);
     if (!(el.getAttribute('aria-label') ?? el.closest('label')?.textContent ?? el.textContent).trim()) found.push(`no name: ${el.outerHTML.slice(0, 80)}`);
   }

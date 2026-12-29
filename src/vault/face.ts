@@ -40,8 +40,8 @@ export async function addFace(db: Disk, raw: Bytes): Promise<void> {
   const made = await navigator.credentials.create({
     publicKey: {
       challenge: random(32),
-      rp: { name: 'جیب', id: location.hostname },
-      user: { id: random(16), name: 'جیب', displayName: 'جیب' },
+      rp: { name: 'Jib', id: location.hostname },
+      user: { id: random(16), name: 'Jib', displayName: 'Jib' },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
       authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
       extensions: { prf: { eval: { first: salt } } },

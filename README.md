@@ -1,4 +1,4 @@
-# جیب
+# Jib
 
 A personal money app in Persian. It is an offline web app: nothing leaves the device, there is no server and no tracking.
 
