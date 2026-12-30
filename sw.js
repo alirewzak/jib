@@ -1,7 +1,7 @@
 // Keeps a copy of the app on the device, so it opens without internet.
 // The build replaces the next two lines with the version and the list of files.
-const VERSION = '0.1.0-192a7dbc83';
-const FILES = ["./","./apple-touch-icon.png","./assets/baloo-bhaijaan-2-arabic-wght-normal-C1mlNCuT.woff2","./assets/index-BEiJbKbN.js","./assets/index-ClDCiTpB.css","./assets/vazirmatn-arabic-wght-normal-DNu_iU-z.woff2","./assets/vazirmatn-latin-wght-normal-B8sBRHPO.woff2","./icon-192.png","./icon-512.png","./icon-maskable.png","./icon.svg","./licenses.txt","./manifest.webmanifest"];
+const VERSION = '0.2.0-66e80e300d';
+const FILES = ["./","./apple-touch-icon.png","./assets/baloo-bhaijaan-2-arabic-wght-normal-C1mlNCuT.woff2","./assets/index-CM3HZyHP.css","./assets/index-Dt8Uq9Su.js","./assets/vazirmatn-arabic-wght-normal-DNu_iU-z.woff2","./assets/vazirmatn-latin-wght-normal-B8sBRHPO.woff2","./icon-192.png","./icon-512.png","./icon-maskable.png","./icon.svg","./licenses.txt","./manifest.webmanifest"];
 
 const CACHE = `jib-${VERSION}`;
 
